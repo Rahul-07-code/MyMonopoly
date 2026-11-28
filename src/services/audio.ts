@@ -20,6 +20,7 @@ const MAP_SCALES: Record<MapId, number[]> = {
   neotokyo: [220.0, 261.63, 293.66, 329.63, 392.0, 440.0], // A minor synth
   island: [293.66, 329.63, 369.99, 440.0, 493.88, 587.33], // D major tropical
   'kmitians-only': [261.63, 311.13, 349.23, 392.0, 466.16, 523.25], // Playful C minor blues
+  'ipl-cricket-universe': [293.66, 369.99, 440.0, 554.37, 587.33], // Energetic D major stadium fanfare
 };
 
 /**

@@ -69,7 +69,7 @@ test('THEME-02: every purchasable tile across all 4 maps has a unique photo, fil
   }
 
   assert.equal(totalChecked, ALL_MAP_PROPERTY_IMAGE_ENTRIES.length);
-  assert.equal(totalChecked, 131);
+  assert.equal(totalChecked, 159);
 });
 
 test('THEME-03: fallback & contrast helpers handle special spaces and bright property colors', () => {

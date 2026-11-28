@@ -5,6 +5,7 @@ import { indiaMechanics } from './india';
 import { neotokyoMechanics } from './neotokyo';
 import { islandMechanics } from './island';
 import { kmitMechanics } from './kmit';
+import { iplMechanics } from './ipl';
 
 const REGISTRY: Record<MapId, MapMechanics> = {
   metros: metrosMechanics,
@@ -12,6 +13,7 @@ const REGISTRY: Record<MapId, MapMechanics> = {
   neotokyo: neotokyoMechanics,
   island: islandMechanics,
   'kmitians-only': kmitMechanics,
+  'ipl-cricket-universe': iplMechanics,
 };
 
 export function getMapMechanics(id: MapId): MapMechanics {

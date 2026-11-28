@@ -30,6 +30,7 @@ export function MapPreviewCanvas({ map, size = 96 }: MapPreviewCanvasProps) {
       neotokyo: '#E5ECF3',
       island: '#E6F2F5',
       'kmitians-only': '#EBE5F4',
+      'ipl-cricket-universe': '#E6EFEA',
     };
     const centerByMap: Record<string, string> = {
       metros: '#F7F5EF',
@@ -37,6 +38,7 @@ export function MapPreviewCanvas({ map, size = 96 }: MapPreviewCanvasProps) {
       neotokyo: '#F1F5F9',
       island: '#F0F9FF',
       'kmitians-only': '#F5F0FC',
+      'ipl-cricket-universe': '#F0F9F4',
     };
 
     ctx.fillStyle = bgByMap[map.id] ?? '#ECEAE3';

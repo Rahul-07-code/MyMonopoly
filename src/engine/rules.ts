@@ -9,6 +9,8 @@ import { calculateRent, type RentOptions } from './rent';
 import { nextFloat, rollTwoDice } from './rng';
 import { triggerKmitChaosEvent } from '../kmit/kmitChaosEngine';
 import { KMIT_MAP_ID } from '../kmit/kmitTheme';
+import { IPL_MAP_ID } from '../ipl/iplTheme';
+import { triggerIplEvent } from '../ipl/iplEventEngine';
 import {
   canBuild,
   canFastTravel,
@@ -83,6 +85,29 @@ export function movePlayerAndResolve(
 
   if (salaryEarned) {
     payFromBank(state, playerId, state.config.houseRules.salary, 'Passed START salary', 'salary', events);
+    if (state.map === IPL_MAP_ID) {
+      const goBonus = state.iplState?.passGoBonus?.[playerId] ?? 0;
+      if (goBonus > 0 && state.iplState) {
+        delete state.iplState.passGoBonus[playerId];
+        payFromBank(state, playerId, goBonus, 'Season Opener Gate Bonus', 'event', events);
+      }
+      if (!options.teleport) {
+        const r = nextFloat(state.rng);
+        state.rng = r.nextSeed;
+        if (r.value < 0.25) {
+          triggerIplEvent(
+            state,
+            playerId,
+            {
+              categories: ['matchday'],
+              dedupeKey: `ipl_go_${state.turn.turnNumber}`,
+              returnPhase: 'POST_ACTION',
+            },
+            events
+          );
+        }
+      }
+    }
     if (state.map === KMIT_MAP_ID && !options.teleport) {
       const r = nextFloat(state.rng);
       state.rng = r.nextSeed;
@@ -145,6 +170,12 @@ export function resolveLandedTile(
     }
     case 'tax': {
       const amount = tile.amount ?? 100;
+      if (state.map === IPL_MAP_ID && state.iplState && (state.iplState.penaltyShield[playerId] ?? 0) > 0) {
+        state.iplState.penaltyShield[playerId] -= 1;
+        addLog(state, playerId, 'BANK', 0, 'event', `${player.name} used a Free Hit shield to waive ${tile.name} (₹${amount}).`);
+        state.turn.phase = 'POST_ACTION';
+        return;
+      }
       const ok = chargeOrEnterDebt(state, playerId, 'BANK', amount, tile.name, 'tax', 'POST_ACTION', events, true);
       if (ok) state.turn.phase = 'POST_ACTION';
       return;
@@ -253,14 +284,34 @@ export function buyTileAction(state: GameState, events: GameEvent[]): { ok: bool
   if (!tile.price || (owned && owned.owner !== null)) {
     return { ok: false, error: 'Tile is not for sale.' };
   }
-  if (player.cash < tile.price) {
-    return { ok: false, error: `Insufficient funds (need ${map.currency}${tile.price}).` };
+
+  let finalPrice = tile.price;
+  let usedDiscountPct = 0;
+  if (state.map === IPL_MAP_ID && state.iplState?.buyDiscount[player.id]?.usesLeft) {
+    usedDiscountPct = state.iplState.buyDiscount[player.id].discountPct;
+    finalPrice = Math.max(1, Math.round(tile.price * (1 - usedDiscountPct / 100)));
   }
 
-  payToBank(state, player.id, tile.price, `Bought ${tile.name}`, 'auction', events, false);
+  if (player.cash < finalPrice) {
+    return { ok: false, error: `Insufficient funds (need ${map.currency}${finalPrice}).` };
+  }
+
+  if (usedDiscountPct > 0 && state.iplState) {
+    delete state.iplState.buyDiscount[player.id];
+  }
+
+  payToBank(
+    state,
+    player.id,
+    finalPrice,
+    usedDiscountPct > 0 ? `Bought ${tile.name} (${usedDiscountPct}% Powerplay discount)` : `Bought ${tile.name}`,
+    'auction',
+    events,
+    false
+  );
   state.tiles[tile.index] = { owner: player.id, level: 0, mortgaged: false };
   state.lastOwnershipChangeRound = state.turn.round;
-  events.push({ type: 'TileBought', playerId: player.id, tileIndex: tile.index, price: tile.price });
+  events.push({ type: 'TileBought', playerId: player.id, tileIndex: tile.index, price: finalPrice });
 
   const mechanics = getMapMechanics(map.mechanics);
   mechanics.onBuy?.({ state, playerId: player.id, tile, events });

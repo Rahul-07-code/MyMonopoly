@@ -6,6 +6,7 @@ import { useBotDriver } from './hooks/useBotDriver';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { useTurnTimer } from './hooks/useTurnTimer';
 import { KMIT_MAP_ID } from './kmit/kmitTheme';
+import { IPL_MAP_ID } from './ipl/iplTheme';
 import { getRoomCodeFromUrl } from './network/roomCode';
 import { audioEngine } from './services/audio';
 import { t } from './services/strings';
@@ -21,6 +22,7 @@ import { ErrorBoundary } from './ui/modals/ErrorBoundary';
 import { HackModal } from './ui/modals/HackModal';
 import { HowToPlayModal } from './ui/modals/HowToPlayModal';
 import { KmitChaosBanner } from './ui/modals/KmitChaosBanner';
+import { IplEventBanner } from './ui/modals/IplEventBanner';
 import { LeaveGameModal } from './ui/modals/LeaveGameModal';
 import { ModalShell } from './ui/modals/ModalShell';
 import { PropertyModal } from './ui/modals/PropertyModal';
@@ -75,7 +77,7 @@ function GameShell({ debugMode }: { debugMode: boolean }) {
     if (params.get('autostart') === '1') {
       const rawMap = params.get('map') as MapId | null;
       const mapId: MapId =
-        rawMap && ['metros', 'india', 'neotokyo', 'island', KMIT_MAP_ID].includes(rawMap)
+        rawMap && ['metros', 'india', 'neotokyo', 'island', KMIT_MAP_ID, IPL_MAP_ID].includes(rawMap)
           ? rawMap
           : 'metros';
       const mapDef = getMapById(mapId);
@@ -122,6 +124,7 @@ function GameShell({ debugMode }: { debugMode: boolean }) {
           <CardModal />
           <HackModal />
           <KmitChaosBanner />
+          <IplEventBanner />
           <WinModal />
         </>
       )}

@@ -21,6 +21,7 @@ import { Board2D } from '../board/Board2D';
 import { getMapById } from '../data/maps';
 import { getGroupById, getPlayer } from '../engine/selectors';
 import { KMIT_MAP_ID, KMIT_THEME_META } from '../kmit/kmitTheme';
+import { IPL_MAP_ID } from '../ipl/iplTheme';
 import { FALLBACK_IMAGE_PATH, getMapTheme } from '../mapThemes';
 import { t } from '../services/strings';
 import { useGameStore } from '../store/gameStore';
@@ -195,6 +196,21 @@ export function Hud({ secondsLeft, totalSeconds, debugMode }: HudProps) {
               title={KMIT_THEME_META.motto}
             >
               <span>Chaos Mode</span>
+            </span>
+          )}
+
+          {/* Active IPL Cricket Universe Modifiers */}
+          {gameState.map === IPL_MAP_ID && gameState.iplState?.matchdayBanner && (
+            <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
+              <Sparkles className="h-3 w-3 text-amber-600" />
+              <span>
+                {gameState.iplState.matchdayBanner.label} ×{gameState.iplState.matchdayBanner.multiplier} ({gameState.iplState.matchdayBanner.roundsLeft}r)
+              </span>
+            </span>
+          )}
+          {gameState.map === IPL_MAP_ID && (
+            <span className="hidden md:inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
+              <span>IPL Season</span>
             </span>
           )}
 

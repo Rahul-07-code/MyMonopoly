@@ -256,7 +256,7 @@ test('KMIT-CHAOS-02: Skip turn advances past skipped player & seeded runs stay d
 });
 
 test('KMIT-REG-01: Original 4 maps & room workflows remain completely isolated and unaffected', () => {
-  assert.equal(MAP_LIST.length, 5);
+  assert.equal(MAP_LIST.length, 6);
   assert.ok(fs.existsSync(path.resolve(process.cwd(), 'public', KMIT_BACKGROUND_PATH.replace(/^\/+/, ''))));
 
   // Verify original 4 maps retain exact structure and zero KMIT chaos leakage

@@ -53,6 +53,17 @@ export interface ChaosBannerState {
   targetPlayerId: string;
 }
 
+export interface IplBannerState {
+  id: string;
+  category: 'matchday' | 'auction' | 'powerplay';
+  headline: string;
+  title: string;
+  description: string;
+  effectSummary: string;
+  tone: 'positive' | 'negative' | 'neutral' | 'gold';
+  targetPlayerId: string;
+}
+
 interface GameStore {
   screen: 'lobby' | 'playing';
   gameState: GameState | null;
@@ -62,6 +73,7 @@ interface GameStore {
   moveAnim: MoveAnimState | null;
   activeCard: CardModalState | null;
   activeChaos: ChaosBannerState | null;
+  activeIplEvent: IplBannerState | null;
   coinBursts: CoinBurstState[];
   lastError: string | null;
   engineCrashed: boolean;
@@ -76,6 +88,7 @@ interface GameStore {
   completeCurrentAnimation: () => void;
   dismissCardModal: () => void;
   dismissChaosModal: () => void;
+  dismissIplEvent: () => void;
   skipAnimations: () => void;
   recoverFromSave: () => void;
   clearCrash: () => void;
@@ -84,6 +97,7 @@ interface GameStore {
 let animSeq = 1;
 let cardAutoTimer: number | null = null;
 let chaosAutoTimer: number | null = null;
+let iplAutoTimer: number | null = null;
 let animAdvanceTimer: number | null = null;
 
 function clearTimers(): void {
@@ -94,6 +108,10 @@ function clearTimers(): void {
   if (chaosAutoTimer !== null) {
     window.clearTimeout(chaosAutoTimer);
     chaosAutoTimer = null;
+  }
+  if (iplAutoTimer !== null) {
+    window.clearTimeout(iplAutoTimer);
+    iplAutoTimer = null;
   }
   if (animAdvanceTimer !== null) {
     window.clearTimeout(animAdvanceTimer);
@@ -262,6 +280,31 @@ export const useGameStore = create<GameStore>((set, get) => {
         return;
       }
 
+      case 'IplEventTriggered': {
+        audioEngine.play(next.tone === 'positive' || next.tone === 'gold' ? 'coin' : next.tone === 'negative' ? 'hack' : 'card');
+        ui.announce(`${next.headline} ${next.title}: ${next.effectSummary}`);
+        if (iplAutoTimer !== null) {
+          window.clearTimeout(iplAutoTimer);
+        }
+        set({
+          activeIplEvent: {
+            id: next.id,
+            category: next.category,
+            headline: next.headline,
+            title: next.title,
+            description: next.description,
+            effectSummary: next.effectSummary,
+            tone: next.tone,
+            targetPlayerId: next.targetPlayerId,
+          },
+        });
+        iplAutoTimer = window.setTimeout(() => {
+          set((s) => (s.activeIplEvent?.id === next.id ? { activeIplEvent: null } : s));
+        }, 5500);
+        processNextEvent();
+        return;
+      }
+
       case 'HackApplied': {
         audioEngine.play('hack');
         const h = getPlayer(gameState, next.hackerId);
@@ -396,6 +439,7 @@ export const useGameStore = create<GameStore>((set, get) => {
     moveAnim: null,
     activeCard: null,
     activeChaos: null,
+    activeIplEvent: null,
     coinBursts: [],
     lastError: null,
     engineCrashed: false,
@@ -588,10 +632,18 @@ export const useGameStore = create<GameStore>((set, get) => {
       set({ activeChaos: null });
     },
 
+    dismissIplEvent: () => {
+      if (iplAutoTimer !== null) {
+        window.clearTimeout(iplAutoTimer);
+        iplAutoTimer = null;
+      }
+      set({ activeIplEvent: null });
+    },
+
     skipAnimations: () => {
       clearTimers();
       const { eventQueue, gameState } = get();
-      set({ diceAnim: null, moveAnim: null, activeCard: null, activeChaos: null, animating: false, eventQueue: [] });
+      set({ diceAnim: null, moveAnim: null, activeCard: null, activeChaos: null, activeIplEvent: null, animating: false, eventQueue: [] });
       if (gameState && !useRoomStore.getState().room) {
         for (const ev of eventQueue) {
           if (ev.type === 'TurnChanged') {

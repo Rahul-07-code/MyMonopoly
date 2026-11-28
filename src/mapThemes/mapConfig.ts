@@ -1,5 +1,6 @@
 import type { MapId, Tile } from '../engine/types';
 import { KMIT_IMAGE_ATTRIBUTIONS } from '../kmit/kmitAttributions';
+import { IPL_IMAGE_ATTRIBUTIONS } from '../ipl/iplAttributions';
 import { IMAGE_ATTRIBUTIONS } from './imageAttributions';
 import { FALLBACK_IMAGE_PATH, MAP_THEMES } from './mapBackgrounds';
 import {
@@ -34,7 +35,11 @@ export function getMapTheme(mapId: MapId): MapThemeEntry {
  * Look up image source & license attribution metadata for any asset path.
  */
 export function getImageAttribution(imagePath: string): ImageAttribution | undefined {
-  return IMAGE_ATTRIBUTIONS[imagePath] ?? KMIT_IMAGE_ATTRIBUTIONS[imagePath];
+  return (
+    IMAGE_ATTRIBUTIONS[imagePath] ??
+    KMIT_IMAGE_ATTRIBUTIONS[imagePath] ??
+    IPL_IMAGE_ATTRIBUTIONS[imagePath]
+  );
 }
 
 /**

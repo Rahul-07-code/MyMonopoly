@@ -1,4 +1,5 @@
 import { KMIT_PROPERTY_IMAGES } from '../kmit/kmitImageAssets';
+import { IPL_PROPERTY_IMAGES } from '../ipl/iplImageAssets';
 import type { PropertyImageEntry } from './types';
 
 function makeKey(mapId: string, tileIndex: number): string {
@@ -118,7 +119,7 @@ const ENTRIES: PropertyImageEntry[] = [
   { mapId: 'island', tileIndex: 35, title: 'Grand Atoll Resort', locationLabel: 'Royal Atoll · Flagship Sanctuary', landmarkCaption: 'Lush Volcanic Peaks & Atoll Resort Lagoon', imagePath: '/assets/themes/island/35-grand-atoll.jpg' },
 ];
 
-export const ALL_MAP_PROPERTY_IMAGE_ENTRIES = [...ENTRIES, ...KMIT_PROPERTY_IMAGES];
+export const ALL_MAP_PROPERTY_IMAGE_ENTRIES = [...ENTRIES, ...KMIT_PROPERTY_IMAGES, ...IPL_PROPERTY_IMAGES];
 
 export const PROPERTY_IMAGES: Record<string, PropertyImageEntry> = Object.fromEntries(
   ALL_MAP_PROPERTY_IMAGE_ENTRIES.map((entry) => [makeKey(entry.mapId, entry.tileIndex), entry])

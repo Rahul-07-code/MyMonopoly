@@ -1,5 +1,6 @@
 import { KMIT_BACKGROUND_PATH } from '../kmit/kmitImageAssets';
 import { KMIT_THEME_META } from '../kmit/kmitTheme';
+import { IPL_BACKGROUND_PATH, IPL_THEME_META } from '../ipl/iplTheme';
 import type { MapId } from '../engine/types';
 import type { MapThemeEntry } from './types';
 
@@ -64,5 +65,16 @@ export const MAP_THEMES: Record<MapId, MapThemeEntry> = {
     featuredLandmarkTileIds: [3, 16, 26, 37],
     backdropTint: 'rgba(245, 240, 252, 0.72)',
     badgeBg: KMIT_THEME_META.chaosBadgeBg,
+  },
+  'ipl-cricket-universe': {
+    mapId: 'ipl-cricket-universe',
+    tagline: IPL_THEME_META.tagline,
+    geoRegion: IPL_THEME_META.geoRegion,
+    description: IPL_THEME_META.description,
+    backgroundPath: IPL_BACKGROUND_PATH,
+    thumbnailPath: IPL_BACKGROUND_PATH,
+    featuredLandmarkTileIds: [18, 21, 31, 32],
+    backdropTint: 'rgba(240, 249, 244, 0.74)',
+    badgeBg: IPL_THEME_META.badgeBg,
   },
 };

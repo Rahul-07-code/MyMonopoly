@@ -1,4 +1,6 @@
 import type { CardDef, DeckId, MapId } from '../engine/types';
+import { ALL_IPL_CARDS, IPL_CHANCE_CARDS, IPL_COMMUNITY_CARDS } from '../ipl/iplCards';
+import { IPL_MAP_ID } from '../ipl/iplTheme';
 
 // Section 8.1 Base Chance Deck
 export const BASE_CHANCE_CARDS: CardDef[] = [
@@ -80,7 +82,7 @@ export const MAP_SPECIFIC_CARDS: CardDef[] = [
 ];
 
 const ALL_CARDS_MAP = new Map<string, CardDef>();
-for (const c of [...BASE_CHANCE_CARDS, ...BASE_CHEST_CARDS, ...MAP_SPECIFIC_CARDS]) {
+for (const c of [...BASE_CHANCE_CARDS, ...BASE_CHEST_CARDS, ...MAP_SPECIFIC_CARDS, ...ALL_IPL_CARDS]) {
   ALL_CARDS_MAP.set(c.id, c);
 }
 
@@ -89,6 +91,11 @@ export function getCardById(id: string): CardDef | undefined {
 }
 
 export function getDeckCardIdsForMap(mapId: MapId, deck: DeckId): string[] {
+  if (mapId === IPL_MAP_ID) {
+    return deck === 'chest'
+      ? IPL_COMMUNITY_CARDS.map((c) => c.id)
+      : IPL_CHANCE_CARDS.map((c) => c.id);
+  }
   if (deck === 'chest') {
     if (mapId === 'neotokyo') return [];
     return BASE_CHEST_CARDS.map((c) => c.id);

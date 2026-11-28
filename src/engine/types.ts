@@ -1,7 +1,9 @@
 import type { KmitChaosCategory, KmitChaosTone } from '../kmit/kmitChaosEvents';
 import type { KmitChaosState } from '../kmit/kmitChaosEngine';
+import type { IplEventCategory, IplEventTone } from '../ipl/iplEvents';
+import type { IplUniverseState } from '../ipl/iplEventEngine';
 
-export type MapId = 'metros' | 'india' | 'neotokyo' | 'island' | 'kmitians-only';
+export type MapId = 'metros' | 'india' | 'neotokyo' | 'island' | 'kmitians-only' | 'ipl-cricket-universe';
 
 export type TokenId =
   | 'car'
@@ -370,6 +372,8 @@ export interface GameState {
   initialTurnRolls?: Record<string, number>;
   /** Isolated KMITIANS-ONLY chaos engine state; undefined on all original maps */
   kmitChaos?: KmitChaosState;
+  /** Isolated IPL Cricket Universe event state; undefined on all other maps */
+  iplState?: IplUniverseState;
 }
 
 export type CardEffect =
@@ -464,6 +468,18 @@ export type GameEvent =
       eventId: string;
       category: KmitChaosCategory;
       tone: KmitChaosTone;
+      headline: string;
+      title: string;
+      description: string;
+      effectSummary: string;
+      targetPlayerId: string;
+    }
+  | {
+      type: 'IplEventTriggered';
+      id: string;
+      eventId: string;
+      category: IplEventCategory;
+      tone: IplEventTone;
       headline: string;
       title: string;
       description: string;

@@ -10,7 +10,7 @@
     "build": "vite build",
     "start": "tsx server/index.ts --serve",
     "preview": "vite preview",
-    "test": "tsx --test src/engine/__tests__/engine.test.ts src/engine/__tests__/multiplayer.test.ts src/engine/__tests__/mapThemes.test.ts src/engine/__tests__/kmitiansOnly.test.ts src/engine/__tests__/anytimeTrading.test.ts",
+    "test": "tsx --test src/engine/__tests__/engine.test.ts src/engine/__tests__/multiplayer.test.ts src/engine/__tests__/mapThemes.test.ts src/engine/__tests__/kmitiansOnly.test.ts src/engine/__tests__/anytimeTrading.test.ts src/engine/__tests__/iplCricketUniverse.test.ts",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit"
   },

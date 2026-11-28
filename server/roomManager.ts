@@ -9,6 +9,7 @@ import { getMapById } from '../src/data/maps';
 import { applyAction, createInitialState, validateMultiplayerAction } from '../src/engine/reducer';
 import { getPlayer } from '../src/engine/selectors';
 import { KMIT_MAP_ID } from '../src/kmit/kmitTheme';
+import { IPL_MAP_ID } from '../src/ipl/iplTheme';
 import type {
   Action,
   BotSpeed,
@@ -75,7 +76,7 @@ const BOT_DELAY_MS: Record<BotSpeed, number> = {
   instant: 120,
 };
 
-const VALID_MAPS: MapId[] = ['metros', 'india', 'neotokyo', 'island', KMIT_MAP_ID];
+const VALID_MAPS: MapId[] = ['metros', 'india', 'neotokyo', 'island', KMIT_MAP_ID, IPL_MAP_ID];
 
 export class RoomManager {
   private readonly rooms = new Map<string, InternalRoom>();

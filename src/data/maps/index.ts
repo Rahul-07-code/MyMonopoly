@@ -4,6 +4,7 @@ import { MAP_INDIA } from './india';
 import { MAP_NEOTOKYO } from './neotokyo';
 import { MAP_ISLAND } from './island';
 import { MAP_KMITIANS_ONLY } from '../../kmit/kmitMapConfig';
+import { MAP_IPL_CRICKET } from '../../ipl/iplMapConfig';
 
 export const MAPS: Record<MapId, MapDefinition> = {
   metros: MAP_METROS,
@@ -11,6 +12,7 @@ export const MAPS: Record<MapId, MapDefinition> = {
   neotokyo: MAP_NEOTOKYO,
   island: MAP_ISLAND,
   'kmitians-only': MAP_KMITIANS_ONLY,
+  'ipl-cricket-universe': MAP_IPL_CRICKET,
 };
 
 export const MAP_LIST: MapDefinition[] = [
@@ -19,6 +21,7 @@ export const MAP_LIST: MapDefinition[] = [
   MAP_NEOTOKYO,
   MAP_ISLAND,
   MAP_KMITIANS_ONLY,
+  MAP_IPL_CRICKET,
 ];
 
 export function getMapById(id: MapId): MapDefinition {
