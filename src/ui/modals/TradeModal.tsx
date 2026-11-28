@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRightLeft,
   Check,
@@ -10,6 +10,7 @@ import {
   Repeat,
   X,
 } from 'lucide-react';
+import { TokenIcon } from '../../board/TokenIcon';
 import { getMapById } from '../../data/maps';
 import {
   getGroupById,
@@ -62,22 +63,51 @@ export function TradeModal() {
   const [requestTiles, setRequestTiles] = useState<number[]>([]);
   const [offerCards, setOfferCards] = useState<string[]>([]);
   const [requestCards, setRequestCards] = useState<string[]>([]);
-  const [offerCash, setOfferCash] = useState<number>(0);
-  const [requestCash, setRequestCash] = useState<number>(0);
+  const [offerCashText, setOfferCashText] = useState<string>('0');
+  const [requestCashText, setRequestCashText] = useState<string>('0');
+  const [cashInputError, setCashInputError] = useState<{ offer?: string; request?: string }>({});
   const [counterTarget, setCounterTarget] = useState<TradeOffer | null>(null);
   const [confirmAcceptId, setConfirmAcceptId] = useState<string | null>(null);
   const [unmortgageByTrade, setUnmortgageByTrade] = useState<Record<string, number[]>>({});
+  const submitLockRef = useRef(false);
+
+  const sanitizeDigits = (raw: string): string => raw.replace(/[^\d]/g, '');
+
+  const handleOfferCashChange = (raw: string) => {
+    if (raw.includes('-')) {
+      setCashInputError((e) => ({ ...e, offer: 'Negative amounts are not allowed.' }));
+      return;
+    }
+    const cleaned = sanitizeDigits(raw);
+    setOfferCashText(cleaned);
+    setCashInputError((e) => ({ ...e, offer: undefined }));
+  };
+
+  const handleRequestCashChange = (raw: string) => {
+    if (raw.includes('-')) {
+      setCashInputError((e) => ({ ...e, request: 'Negative amounts are not allowed.' }));
+      return;
+    }
+    const cleaned = sanitizeDigits(raw);
+    setRequestCashText(cleaned);
+    setCashInputError((e) => ({ ...e, request: undefined }));
+  };
 
   useEffect(() => {
     if (isOpen) {
+      submitLockRef.current = false;
       setConfirmAcceptId(null);
       if (!counterTarget && incomingForMe.length > 0) {
         setTab('pending');
       }
     } else {
+      submitLockRef.current = false;
       setCounterTarget(null);
       setConfirmAcceptId(null);
+      setCashInputError({});
     }
+    // Only run on modal open/close transitions so live gameState updates never clobber partner selection
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
   if (!gameState || !isOpen) return null;
@@ -111,9 +141,19 @@ export function TradeModal() {
     setRequestTiles([]);
     setOfferCards([]);
     setRequestCards([]);
-    setOfferCash(0);
-    setRequestCash(0);
+    setOfferCashText('0');
+    setRequestCashText('0');
+    setCashInputError({});
     setCounterTarget(null);
+  };
+
+  const selectPartner = (nextPartnerId: string) => {
+    if (!nextPartnerId || nextPartnerId === partnerId) return;
+    setPartnerId(nextPartnerId);
+    setRequestTiles([]);
+    setRequestCards([]);
+    setRequestCashText('0');
+    setCashInputError((e) => ({ ...e, request: undefined }));
   };
 
   const startCounter = (offer: TradeOffer) => {
@@ -123,8 +163,9 @@ export function TradeModal() {
     setRequestTiles(offer.offerTiles);
     setOfferCards(offer.requestCards);
     setRequestCards(offer.offerCards);
-    setOfferCash(offer.requestCash);
-    setRequestCash(offer.offerCash);
+    setOfferCashText(String(offer.requestCash));
+    setRequestCashText(String(offer.offerCash));
+    setCashInputError({});
     setTab('compose');
   };
 
@@ -132,6 +173,11 @@ export function TradeModal() {
   const partnerTiles = partner ? getPlayerOwnedTiles(gameState, partner.id) : [];
   const senderGooj = sender ? sender.cards.filter((c) => c.kind === 'gooj') : [];
   const partnerGooj = partner ? partner.cards.filter((c) => c.kind === 'gooj') : [];
+
+  const offerCash = offerCashText === '' ? 0 : Math.floor(Number(offerCashText) || 0);
+  const requestCash = requestCashText === '' ? 0 : Math.floor(Number(requestCashText) || 0);
+  const offerExceeds = Boolean(sender && offerCash > sender.cash);
+  const requestExceeds = Boolean(partner && requestCash > partner.cash);
 
   const hasContent =
     offerTiles.length > 0 ||
@@ -143,6 +189,8 @@ export function TradeModal() {
   const cashValid = Boolean(
     sender &&
       partner &&
+      !cashInputError.offer &&
+      !cashInputError.request &&
       offerCash >= 0 &&
       offerCash <= sender.cash &&
       requestCash >= 0 &&
@@ -156,7 +204,9 @@ export function TradeModal() {
   );
 
   const handleSubmitOffer = () => {
-    if (!sender || !partner || !hasContent || !cashValid || debtLocked) return;
+    if (submitLockRef.current) return;
+    if (!sender || !partner || sender.id === partner.id || !hasContent || !cashValid || debtLocked) return;
+    submitLockRef.current = true;
     const payload = {
       from: sender.id,
       to: partner.id,
@@ -181,6 +231,9 @@ export function TradeModal() {
     }
     resetDraft();
     setTab('pending');
+    window.setTimeout(() => {
+      submitLockRef.current = false;
+    }, 250);
   };
 
   const renderTilePicker = (
@@ -313,29 +366,56 @@ export function TradeModal() {
       {tab === 'compose' && sender && partner && (
         <div className="space-y-4">
           {!counterTarget ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 bg-stone-50/70 px-3.5 py-2.5 text-xs">
-              <div className="flex items-center gap-2">
-                <span className="font-semibold text-stone-600">Select Partner:</span>
-                <select
-                  data-testid="trade-partner-select"
-                  value={effectivePartnerId}
-                  onChange={(e) => {
-                    setPartnerId(e.target.value);
-                    setRequestTiles([]);
-                    setRequestCards([]);
-                    setRequestCash(0);
-                  }}
-                  className="rounded-lg border border-stone-200 bg-white px-3 py-1.5 text-xs font-bold text-stone-900"
-                >
-                  {otherPlayers.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} ({map.currency}{p.cash.toLocaleString()} · {getPlayerOwnedTiles(gameState, p.id).length} props)
-                    </option>
-                  ))}
-                </select>
+            <div className="space-y-2 rounded-xl border border-stone-200 bg-stone-50/70 p-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-stone-700">Select Trade Partner:</span>
+                <span className="text-[11px] text-stone-500">
+                  Acting as: <strong className="text-stone-900">{sender.name}</strong> ({map.currency}{sender.cash.toLocaleString()})
+                </span>
               </div>
-              <div className="text-[11px] text-stone-500">
-                Acting as: <strong className="text-stone-900">{sender.name}</strong> ({map.currency}{sender.cash.toLocaleString()})
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3" role="radiogroup" aria-label="Trade partners">
+                {otherPlayers.map((p) => {
+                  const selected = p.id === effectivePartnerId;
+                  const pTileCount = getPlayerOwnedTiles(gameState, p.id).length;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      data-testid={`trade-partner-btn-${p.id}`}
+                      onClick={() => selectPartner(p.id)}
+                      className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition-all ${
+                        selected
+                          ? 'border-emerald-500 bg-emerald-50/90 ring-2 ring-emerald-500/20 shadow-2xs'
+                          : 'border-stone-200 bg-white hover:border-stone-300 hover:bg-stone-50'
+                      }`}
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span
+                          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-white shadow-2xs"
+                          style={{ backgroundColor: p.color }}
+                        >
+                          <TokenIcon token={p.token} className="h-3.5 w-3.5" />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="truncate font-bold text-stone-900">
+                            {p.name}
+                            {p.takenOverByBot && (
+                              <span className="ml-1 rounded bg-amber-100 px-1 py-0.5 text-[9px] font-bold text-amber-800">
+                                Offline/Bot
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] text-stone-500 tabular-nums">
+                            {map.currency}{p.cash.toLocaleString()} · {pTileCount} props
+                          </div>
+                        </div>
+                      </div>
+                      {selected && <Check className="h-4 w-4 shrink-0 text-emerald-600" />}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           ) : (
@@ -388,19 +468,32 @@ export function TradeModal() {
                   ))}
                 </div>
               )}
-              <div className="mt-3 flex items-center justify-between gap-2 text-xs">
-                <label className="font-semibold text-stone-600">Offer Cash ({map.currency}):</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={sender.cash}
-                  data-testid="trade-offer-cash"
-                  value={offerCash}
-                  onChange={(e) =>
-                    setOfferCash(Math.max(0, Math.min(sender.cash, Math.floor(Number(e.target.value) || 0))))
-                  }
-                  className="w-28 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-right text-xs font-bold text-stone-900 tabular-nums"
-                />
+              <div className="mt-3 space-y-1">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <label htmlFor="trade-offer-cash-input" className="font-semibold text-stone-600">
+                    Offer Cash ({map.currency}):
+                  </label>
+                  <input
+                    id="trade-offer-cash-input"
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    data-testid="trade-offer-cash"
+                    value={offerCashText}
+                    onChange={(e) => handleOfferCashChange(e.target.value)}
+                    placeholder="0"
+                    className={`w-32 rounded-lg border bg-white px-2.5 py-1.5 text-right text-xs font-bold tabular-nums focus:outline-none ${
+                      offerExceeds || cashInputError.offer
+                        ? 'border-rose-500 text-rose-700 ring-1 ring-rose-500/30'
+                        : 'border-stone-200 text-stone-900 focus:border-emerald-500'
+                    }`}
+                  />
+                </div>
+                {(cashInputError.offer || offerExceeds) && (
+                  <p data-testid="trade-offer-cash-error" className="text-right text-[11px] font-semibold text-rose-600">
+                    {cashInputError.offer ?? `Exceeds ${sender.name}'s balance (${map.currency}${sender.cash.toLocaleString()})`}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -432,19 +525,32 @@ export function TradeModal() {
                   ))}
                 </div>
               )}
-              <div className="mt-3 flex items-center justify-between gap-2 text-xs">
-                <label className="font-semibold text-stone-600">Request Cash ({map.currency}):</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={partner.cash}
-                  data-testid="trade-request-cash"
-                  value={requestCash}
-                  onChange={(e) =>
-                    setRequestCash(Math.max(0, Math.min(partner.cash, Math.floor(Number(e.target.value) || 0))))
-                  }
-                  className="w-28 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-right text-xs font-bold text-stone-900 tabular-nums"
-                />
+              <div className="mt-3 space-y-1">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <label htmlFor="trade-request-cash-input" className="font-semibold text-stone-600">
+                    Request Cash ({map.currency}):
+                  </label>
+                  <input
+                    id="trade-request-cash-input"
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    data-testid="trade-request-cash"
+                    value={requestCashText}
+                    onChange={(e) => handleRequestCashChange(e.target.value)}
+                    placeholder="0"
+                    className={`w-32 rounded-lg border bg-white px-2.5 py-1.5 text-right text-xs font-bold tabular-nums focus:outline-none ${
+                      requestExceeds || cashInputError.request
+                        ? 'border-rose-500 text-rose-700 ring-1 ring-rose-500/30'
+                        : 'border-stone-200 text-stone-900 focus:border-amber-500'
+                    }`}
+                  />
+                </div>
+                {(cashInputError.request || requestExceeds) && (
+                  <p data-testid="trade-request-cash-error" className="text-right text-[11px] font-semibold text-rose-600">
+                    {cashInputError.request ?? `Exceeds ${partner.name}'s balance (${map.currency}${partner.cash.toLocaleString()})`}
+                  </p>
+                )}
               </div>
             </div>
           </div>

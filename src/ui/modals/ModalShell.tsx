@@ -19,15 +19,19 @@ export function ModalShell({
   children,
 }: ModalShellProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  const closableRef = useRef(closable);
+  onCloseRef.current = onClose;
+  closableRef.current = closable;
 
   useEffect(() => {
     const prevFocused = document.activeElement as HTMLElement | null;
     containerRef.current?.focus();
 
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && closable && onClose) {
+      if (e.key === 'Escape' && closableRef.current && onCloseRef.current) {
         e.preventDefault();
-        onClose();
+        onCloseRef.current();
       }
       if (e.key === 'Tab' && containerRef.current) {
         const focusable = containerRef.current.querySelectorAll<HTMLElement>(
@@ -51,7 +55,7 @@ export function ModalShell({
       window.removeEventListener('keydown', handleKey);
       prevFocused?.focus?.();
     };
-  }, [closable, onClose]);
+  }, []);
 
   return (
     <div

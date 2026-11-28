@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
-import { Gift, HelpCircle, Sparkles } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { Dices, Gift, HelpCircle, Sparkles } from 'lucide-react';
 import { getMapById } from '../data/maps';
 import { getGroupById, getPlayer, isTileFrozen } from '../engine/selectors';
 import { getMapTheme, preloadMapThemeAssets } from '../mapThemes';
 import { useGameStore } from '../store/gameStore';
+import { useRoomStore } from '../store/roomStore';
 import { useUiStore } from '../store/uiStore';
 import { BoardTile2D } from './BoardTile2D';
 import { Dice2D } from './Dice2D';
@@ -14,34 +15,48 @@ export function Board2D() {
   const gameState = useGameStore((s) => s.gameState);
   const diceAnim = useGameStore((s) => s.diceAnim);
   const moveAnim = useGameStore((s) => s.moveAnim);
+  const animating = useGameStore((s) => s.animating);
+  const dispatch = useGameStore((s) => s.dispatch);
+  const room = useRoomStore((s) => s.room);
+  const slotId = useRoomStore((s) => s.slotId);
   const setSelectedTile = useUiStore((s) => s.setSelectedTile);
   const setHoveredTile = useUiStore((s) => s.setHoveredTile);
   const reducedMotion = useUiStore((s) => s.settings.reducedMotion);
 
   const [animStepIdx, setAnimStepIdx] = useState<number>(0);
+  const rollClickLockRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    rollClickLockRef.current = false;
+  }, [gameState?.turn.turnNumber, gameState?.turn.phase, gameState?.turn.doubles]);
 
   useEffect(() => {
     if (!moveAnim) {
       setAnimStepIdx(0);
       return;
     }
+    if (reducedMotion || moveAnim.path.length <= 1) {
+      setAnimStepIdx(Math.max(0, moveAnim.path.length - 1));
+      return;
+    }
     setAnimStepIdx(0);
-    if (moveAnim.path.length <= 1) return;
 
-    const id = window.setInterval(() => {
+    let rafId = 0;
+    const tick = () => {
       const elapsed = performance.now() - moveAnim.startedAt;
       const idx = Math.min(
         moveAnim.path.length - 1,
         Math.floor(elapsed / Math.max(30, moveAnim.stepDurationMs))
       );
       setAnimStepIdx(idx);
-      if (idx >= moveAnim.path.length - 1) {
-        window.clearInterval(id);
+      if (idx < moveAnim.path.length - 1) {
+        rafId = window.requestAnimationFrame(tick);
       }
-    }, Math.max(25, Math.floor(moveAnim.stepDurationMs / 2)));
+    };
+    rafId = window.requestAnimationFrame(tick);
 
-    return () => window.clearInterval(id);
-  }, [moveAnim]);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [moveAnim, reducedMotion]);
 
   const map = gameState ? getMapById(gameState.map) : null;
   const mapTheme = map ? getMapTheme(map.id) : null;
@@ -204,8 +219,8 @@ export function Board2D() {
             )}
           </div>
 
-          {/* Middle: Active Turn Pill + 2D Dice */}
-          <div className="relative z-10 flex flex-col items-center gap-3">
+          {/* Middle: Active Turn Pill + 2D Dice + Central Roll Dice Control */}
+          <div className="relative z-10 flex flex-col items-center gap-2.5">
             {activePlayer && (
               <div className="flex items-center gap-2 rounded-full border border-stone-200 bg-white/95 px-3.5 py-1.5 shadow-sm">
                 <span
@@ -223,6 +238,53 @@ export function Board2D() {
             )}
 
             <Dice2D dice={displayedDice} rolling={Boolean(diceAnim)} />
+
+            {(() => {
+              const isOnline = Boolean(room);
+              const isMySeatTurn = !isOnline || activePlayer?.id === slotId;
+              const isHumanControlled = Boolean(
+                activePlayer &&
+                  activePlayer.kind === 'human' &&
+                  !activePlayer.takenOverByBot &&
+                  isMySeatTurn
+              );
+              const canRoll = isHumanControlled && !animating && gameState.turn.phase === 'AWAIT_ROLL';
+
+              if (gameState.turn.phase === 'AWAIT_ROLL') {
+                if (!isMySeatTurn && activePlayer) {
+                  return (
+                    <div
+                      data-testid="center-waiting-status"
+                      className="rounded-xl border border-stone-200/90 bg-white/90 px-3 py-1.5 text-[11px] font-semibold text-stone-600 shadow-2xs"
+                    >
+                      Waiting for <strong className="text-stone-900">{activePlayer.name}</strong>…
+                    </div>
+                  );
+                }
+                return (
+                  <button
+                    type="button"
+                    data-action="roll"
+                    data-testid="center-roll-btn"
+                    disabled={!canRoll}
+                    onClick={() => {
+                      if (!canRoll || rollClickLockRef.current) return;
+                      rollClickLockRef.current = true;
+                      dispatch({ type: 'ROLL' });
+                    }}
+                    className={`flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold shadow-md transition-all ${
+                      canRoll
+                        ? 'bg-stone-900 text-white hover:bg-stone-800 active:scale-[0.98]'
+                        : 'cursor-not-allowed bg-stone-200 text-stone-500 shadow-none'
+                    }`}
+                  >
+                    <Dices className="h-4 w-4 text-emerald-400" />
+                    <span>{diceAnim ? 'Rolling…' : 'Roll Dice'}</span>
+                  </button>
+                );
+              }
+              return null;
+            })()}
           </div>
 
           {/* Bottom Center: Decorative Deck Stacks */}

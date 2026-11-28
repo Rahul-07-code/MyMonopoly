@@ -152,51 +152,6 @@ export function ActionBar({ secondsLeft, totalSeconds }: ActionBarProps) {
           </button>
         )}
 
-        {/* Roll Dice */}
-        {phase === 'AWAIT_ROLL' && isMySeatTurn && (
-          <button
-            type="button"
-            data-action="roll"
-            disabled={!canRoll}
-            onClick={() => dispatch({ type: 'ROLL' })}
-            className={`relative flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold transition-colors ${
-              canRoll
-                ? 'bg-stone-900 text-white hover:bg-stone-800 shadow-xs'
-                : 'cursor-not-allowed bg-stone-100 text-stone-400'
-            }`}
-          >
-            {secondsLeft !== null && totalSeconds !== null && isHumanControlled ? (
-              <span className="relative flex h-7 w-7 items-center justify-center">
-                <svg className="h-7 w-7 -rotate-90" viewBox="0 0 36 36" aria-hidden="true">
-                  <circle
-                    cx="18"
-                    cy="18"
-                    r={ringRadius}
-                    fill="none"
-                    stroke="rgba(255,255,255,0.22)"
-                    strokeWidth="3"
-                  />
-                  <circle
-                    cx="18"
-                    cy="18"
-                    r={ringRadius}
-                    fill="none"
-                    stroke={timerUrgent ? '#f87171' : '#34d399'}
-                    strokeWidth="3"
-                    strokeDasharray={ringCirc}
-                    strokeDashoffset={ringCirc * (1 - timerRatio)}
-                    strokeLinecap="round"
-                  />
-                </svg>
-                <span className="absolute text-[9px] font-bold tabular-nums">{secondsLeft}</span>
-              </span>
-            ) : (
-              <Dices className="h-4 w-4" />
-            )}
-            <span>{activePlayer.jail.in ? 'Roll Doubles' : t('action.roll')}</span>
-          </button>
-        )}
-
         {/* Jail exits */}
         {activePlayer.jail.in && phase === 'AWAIT_ROLL' && isMySeatTurn && (
           <>

@@ -48,7 +48,7 @@ import { getTokenLabelForMap, KMIT_MAP_ID, KMIT_THEME_META } from '../kmit/kmitT
 import { isStorageAvailable } from '../services/storage';
 import { t } from '../services/strings';
 import { useGameStore } from '../store/gameStore';
-import { useRoomStore } from '../store/roomStore';
+import { clearSavedSession, loadSavedSession, useRoomStore } from '../store/roomStore';
 import { useUiStore } from '../store/uiStore';
 import { MapPreviewCanvas } from './MapPreviewCanvas';
 
@@ -83,8 +83,41 @@ export function Lobby() {
     startGame,
     copyRoomCode,
     copyInviteLink,
+    tryAutoReconnect,
     clearError,
   } = useRoomStore();
+
+  const [recoverableRoom, setRecoverableRoom] = useState<{ code: string; name?: string } | null>(null);
+
+  useEffect(() => {
+    if (room) {
+      setRecoverableRoom(null);
+      return;
+    }
+    const saved = loadSavedSession();
+    if (!saved || !saved.roomCode || !saved.reconnectToken) {
+      setRecoverableRoom(null);
+      return;
+    }
+    let cancelled = false;
+    fetch(`/api/rooms/${encodeURIComponent(saved.roomCode)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled) return;
+        if (data?.exists && data.phase !== 'gameover') {
+          setRecoverableRoom({ code: data.code ?? saved.roomCode, name: data.name });
+        } else {
+          clearSavedSession();
+          setRecoverableRoom(null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setRecoverableRoom({ code: saved.roomCode });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [room]);
 
   const [view, setView] = useState<LobbyView>(() => (getRoomCodeFromUrl() ? 'join' : 'home'));
 
@@ -258,15 +291,6 @@ export function Lobby() {
       </div>
 
       <div className="flex items-center gap-2">
-        {lanIps.length > 0 && (
-          <span
-            className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-[11px] font-semibold text-emerald-800"
-            title="Friends on your Wi-Fi can connect to this LAN address"
-          >
-            <Wifi className="h-3 w-3 text-emerald-600" />
-            <span>LAN: {lanIps[0]}</span>
-          </span>
-        )}
         <button
           type="button"
           onClick={() => openModal('howToPlay')}
@@ -727,6 +751,31 @@ export function Lobby() {
               </p>
             </div>
 
+            {recoverableRoom && (
+              <div
+                data-testid="rejoin-banner"
+                className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-sky-200 bg-sky-50/80 px-5 py-3.5"
+              >
+                <div>
+                  <div className="text-xs font-bold text-sky-950">
+                    Active Multiplayer Match Found ({recoverableRoom.code})
+                  </div>
+                  <div className="text-xs text-sky-800">
+                    Reconnect to {recoverableRoom.name ?? `Room ${recoverableRoom.code}`} with your previous seat &amp; balance.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="rejoin-previous-game"
+                  onClick={() => tryAutoReconnect()}
+                  className="flex items-center gap-1.5 rounded-xl bg-sky-600 px-4 py-2 text-xs font-bold text-white hover:bg-sky-500"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Rejoin Previous Game</span>
+                </button>
+              </div>
+            )}
+
             {storageOk && hasSavedMatch && (
               <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-emerald-200 bg-emerald-50/70 px-5 py-3.5">
                 <div>
@@ -805,7 +854,7 @@ export function Lobby() {
           </div>
 
           <footer className="border-t border-stone-200/80 pt-4 text-xs text-stone-400 flex flex-wrap justify-between gap-2">
-            <span>5 Playable Maps · Classic 40-Space Board · Authoritative LAN Sync</span>
+            <span>6 Playable Maps · Classic 40-Space Board · Authoritative LAN Sync</span>
             <span>Shortcuts: Space Roll · B Buy · E End Turn · M Manage · T Trade</span>
           </footer>
         </div>

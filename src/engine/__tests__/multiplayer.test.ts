@@ -278,7 +278,11 @@ test('NET-03: Live Express + WebSocket LAN server syncs room creation, join, gam
     const b2Joined = await b2JoinedP;
     assert.equal(b2Joined.payload.room.members.length, 2);
     assert.equal(b2Joined.payload.slotId, bJoined.payload.slotId);
-    assert.deepEqual(b2Joined.payload.gameState, aAfterRoll.payload.gameState);
+    assert.ok(b2Joined.payload.gameState);
+    assert.deepEqual(b2Joined.payload.gameState.players, aAfterRoll.payload.gameState.players);
+    assert.deepEqual(b2Joined.payload.gameState.tiles, aAfterRoll.payload.gameState.tiles);
+    assert.deepEqual(b2Joined.payload.gameState.turn, aAfterRoll.payload.gameState.turn);
+    assert.ok(b2Joined.payload.gameState.log.some((e: { message: string }) => e.message.includes('reconnected to the game')));
 
     wsA.close();
     wsB2.close();

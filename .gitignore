@@ -9,3 +9,5 @@ metadata.json
 .aistudio/
 bun.lock
 render.yaml
+test-results/
+playwright-report/

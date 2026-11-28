@@ -1,5 +1,17 @@
-import { useState } from 'react';
-import { Building2, Check, Copy, LayoutGrid, ScrollText } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowRightLeft,
+  Building2,
+  Coins,
+  Gavel,
+  Hammer,
+  LayoutGrid,
+  Lock,
+  ScrollText,
+  Sparkles,
+  Tag,
+} from 'lucide-react';
 import { getMapById } from '../data/maps';
 import { getGroupById, getPlayer, getPlayerOwnedTiles } from '../engine/selectors';
 import { t } from '../services/strings';
@@ -16,7 +28,18 @@ export function RightPanel() {
   const setSelectedTile = useUiStore((s) => s.setSelectedTile);
 
   const [logFilter, setLogFilter] = useState<string>('ALL');
-  const [copied, setCopied] = useState(false);
+  const [unreadCount, setUnreadCount] = useState<number>(0);
+  const prevLogLenRef = useRef<number>(gameState?.log.length ?? 0);
+
+  useEffect(() => {
+    const len = gameState?.log.length ?? 0;
+    if (rightTab === 'log') {
+      setUnreadCount(0);
+    } else if (len > prevLogLenRef.current) {
+      setUnreadCount((c) => c + (len - prevLogLenRef.current));
+    }
+    prevLogLenRef.current = len;
+  }, [gameState?.log.length, rightTab]);
 
   if (!gameState) return null;
   const map = getMapById(gameState.map);
@@ -29,16 +52,28 @@ export function RightPanel() {
     return entry.from === logFilter || entry.to === logFilter;
   });
 
-  const handleCopyLog = async () => {
-    const text = filteredLog
-      .map((e) => `R${e.round}.${e.turn} [${e.category.toUpperCase()}] ${e.message}`)
-      .join('\n');
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // Clipboard unavailable
+  const getCategoryMeta = (cat: string) => {
+    switch (cat) {
+      case 'rent':
+      case 'salary':
+        return { Icon: Coins, cls: 'bg-emerald-100 text-emerald-700' };
+      case 'tax':
+        return { Icon: AlertTriangle, cls: 'bg-rose-100 text-rose-700' };
+      case 'trade':
+        return { Icon: ArrowRightLeft, cls: 'bg-sky-100 text-sky-700' };
+      case 'auction':
+        return { Icon: Gavel, cls: 'bg-amber-100 text-amber-800' };
+      case 'build':
+        return { Icon: Hammer, cls: 'bg-indigo-100 text-indigo-700' };
+      case 'mortgage':
+        return { Icon: Tag, cls: 'bg-stone-200 text-stone-700' };
+      case 'jail':
+        return { Icon: Lock, cls: 'bg-orange-100 text-orange-700' };
+      case 'card':
+      case 'event':
+        return { Icon: Sparkles, cls: 'bg-violet-100 text-violet-700' };
+      default:
+        return { Icon: ScrollText, cls: 'bg-stone-100 text-stone-600' };
     }
   };
 
@@ -63,6 +98,11 @@ export function RightPanel() {
         >
           <ScrollText className="h-3.5 w-3.5" />
           <span>{t('tab.log')}</span>
+          {unreadCount > 0 && rightTab !== 'log' && (
+            <span className="rounded-full bg-rose-600 px-1.5 py-0.2 text-[10px] font-bold text-white">
+              {unreadCount > 99 ? '99+' : unreadCount}
+            </span>
+          )}
         </button>
         <button
           type="button"
@@ -95,7 +135,7 @@ export function RightPanel() {
       </div>
 
       {rightTab === 'log' && (
-        <div className="flex min-h-0 flex-1 flex-col">
+        <div className="flex min-h-0 flex-1 flex-col" data-testid="activity-log-panel">
           <div className="flex items-center justify-between gap-2 border-b border-stone-100 px-3 py-2">
             <select
               aria-label="Filter log by player"
@@ -110,32 +150,42 @@ export function RightPanel() {
                 </option>
               ))}
             </select>
-            <button
-              type="button"
-              onClick={handleCopyLog}
-              className="flex shrink-0 items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-stone-600 hover:bg-stone-50"
-              title="Copy transaction log"
-            >
-              {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
-              <span>{copied ? t('log.copied') : t('log.copy')}</span>
-            </button>
+            <span className="shrink-0 text-[10px] font-semibold text-stone-400 tabular-nums">
+              {filteredLog.length} events
+            </span>
           </div>
 
           <div className="flex-1 space-y-2 overflow-y-auto p-3 text-xs kmit-scroll">
-            {[...filteredLog].reverse().map((entry) => (
-              <div
-                key={entry.id}
-                className="rounded-xl bg-stone-50/90 px-3 py-2 leading-snug"
-              >
-                <div className="mb-0.5 flex items-center justify-between text-[10px] font-semibold text-stone-400">
-                  <span className="tabular-nums">
-                    R{entry.round}.{entry.turn}
-                  </span>
-                  <span className="uppercase tracking-wider">{entry.category}</span>
+            {[...filteredLog].reverse().map((entry) => {
+              const { Icon, cls } = getCategoryMeta(entry.category);
+              const actor = getPlayer(gameState, entry.from) ?? getPlayer(gameState, entry.to);
+              return (
+                <div
+                  key={entry.id}
+                  data-testid="activity-log-entry"
+                  className="rounded-xl border border-stone-100 bg-stone-50/90 px-3 py-2 leading-snug"
+                >
+                  <div className="mb-1 flex items-center justify-between gap-2 text-[10px] font-semibold text-stone-400">
+                    <span className="flex items-center gap-1.5">
+                      {actor && (
+                        <span
+                          className="h-2 w-2 rounded-full ring-1 ring-black/15"
+                          style={{ backgroundColor: actor.color }}
+                        />
+                      )}
+                      <span className="tabular-nums">
+                        R{entry.round} · T{entry.turn}
+                      </span>
+                    </span>
+                    <span className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider ${cls}`}>
+                      <Icon className="h-2.5 w-2.5" />
+                      <span>{entry.category}</span>
+                    </span>
+                  </div>
+                  <p className="text-stone-700">{entry.message}</p>
                 </div>
-                <p className="text-stone-700">{entry.message}</p>
-              </div>
-            ))}
+              );
+            })}
             {filteredLog.length === 0 && (
               <p className="py-8 text-center text-xs text-stone-400">No activity recorded yet.</p>
             )}

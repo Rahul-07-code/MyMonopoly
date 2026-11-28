@@ -7,6 +7,7 @@ import {
 } from '../src/data/constants';
 import { getMapById } from '../src/data/maps';
 import { applyAction, createInitialState, validateMultiplayerAction } from '../src/engine/reducer';
+import { addLog } from '../src/engine/ledger';
 import { getPlayer } from '../src/engine/selectors';
 import { KMIT_MAP_ID } from '../src/kmit/kmitTheme';
 import { IPL_MAP_ID } from '../src/ipl/iplTheme';
@@ -306,6 +307,14 @@ export class RoomManager {
             gp.takenOverByBot = false;
             gp.consecutiveTimeouts = 0;
           }
+          addLog(
+            room.gameState,
+            existing.slotId,
+            'BANK',
+            0,
+            'system',
+            `${existing.name} reconnected to the game.`
+          );
         }
 
         this.sinkToRoom.set(sinkId, { roomCode: room.code, memberId: existing.id });
@@ -432,6 +441,18 @@ export class RoomManager {
     }
 
     this.broadcastRoomState(room);
+
+    if (room.phase === 'playing' && room.gameState && !explicitLeave) {
+      addLog(
+        room.gameState,
+        member.slotId,
+        'BANK',
+        0,
+        'system',
+        `${member.name} disconnected from the game.`
+      );
+      this.broadcastGameState(room, []);
+    }
 
     // Grace period for unexpected network drops
     const existingTimer = room.disconnectTimers.get(member.id);

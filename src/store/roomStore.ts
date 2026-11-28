@@ -22,7 +22,7 @@ const SESSION_KEY = 'kmitcoons:mp_session:v2';
 
 function saveSession(session: LocalSession): void {
   try {
-    sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
+    localStorage.setItem(SESSION_KEY, JSON.stringify(session));
   } catch {
     // Ignore storage restriction
   }
@@ -30,16 +30,16 @@ function saveSession(session: LocalSession): void {
 
 export function loadSavedSession(): LocalSession | null {
   try {
-    const raw = sessionStorage.getItem(SESSION_KEY);
+    const raw = localStorage.getItem(SESSION_KEY);
     return raw ? (JSON.parse(raw) as LocalSession) : null;
   } catch {
     return null;
   }
 }
 
-function clearSavedSession(): void {
+export function clearSavedSession(): void {
   try {
-    sessionStorage.removeItem(SESSION_KEY);
+    localStorage.removeItem(SESSION_KEY);
   } catch {
     // Ignore
   }

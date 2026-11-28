@@ -136,11 +136,15 @@ export function BoardTile2D({
   return (
     <button
       type="button"
+      data-testid={`board-tile-${tile.index}`}
+      data-owner-id={owner?.id ?? ''}
+      data-owner-color={owner?.color ?? ''}
       style={{
         gridRow: row,
         gridColumn: col,
         backgroundColor: baseBg,
-        borderColor: layoutConfig.boardTheme.borderColor,
+        borderColor: owner ? owner.color : layoutConfig.boardTheme.borderColor,
+        boxShadow: owner ? `inset 0 0 0 2px ${owner.color}` : undefined,
       }}
       onClick={() => clickable && onSelect(tile.index)}
       onMouseEnter={() => onHover(tile.index)}
@@ -151,6 +155,15 @@ export function BoardTile2D({
         isFrozen ? 'ring-2 ring-inset ring-fuchsia-500/70' : ''
       }`}
     >
+      {/* Clear Owner Color Strip on owned purchasable tiles */}
+      {owner && !isCorner && (
+        <span
+          data-testid={`tile-owner-bar-${tile.index}`}
+          style={{ backgroundColor: owner.color }}
+          className="pointer-events-none absolute bottom-0 inset-x-0 z-20 h-[3px]"
+          title={`Owned by ${owner.name}`}
+        />
+      )}
       {/* Property color group strip strictly separated in flex flow */}
       {hasColorBand && group && (
         <div
