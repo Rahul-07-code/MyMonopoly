@@ -1,0 +1,34 @@
+# Render Blueprint – MyMonopoly
+# Docs: https://render.com/docs/blueprint-spec
+#
+# Architecture: single Web Service that:
+#   1. Runs `npm run build` (Vite → dist/)
+#   2. Starts `npm start`  (tsx server/index.ts --serve)
+#      which serves:  dist/ as static SPA + /api/* + WebSocket /ws
+#
+# In-memory multiplayer state → scale to 1 instance only.
+# (See DEPLOY.md §Limitations for details.)
+
+services:
+  - type: web
+    name: mymonopoly
+    runtime: node
+    region: singapore          # pick the region closest to your users
+    plan: free                 # upgrade to Starter ($7/mo) for no sleep
+    branch: main
+
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+
+    # Health-check: Render pings this path to confirm the service is live
+    healthCheckPath: /api/health
+
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        generateValue: false   # Render injects PORT automatically; do not override
+      # Optional: set FRONTEND_URL to restrict CORS to your Render frontend URL.
+      # Leave blank to allow all origins (fine for a free-tier single service).
+      - key: FRONTEND_URL
+        value: ""              # e.g. https://mymonopoly.onrender.com

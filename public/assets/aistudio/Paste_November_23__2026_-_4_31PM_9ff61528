@@ -1,0 +1,674 @@
+# KMITCoons — Software Requirements Specification
+
+Nov 23, 2026 · @Rahul
+
+## 1. Introduction
+
+KMITCoons is a self-contained 3D property-trading board game for 2–8 players that runs entirely in the browser, with four boards, AI bots and no backend. This SRS is written so Google AI Studio Build can generate it in stages (React, TypeScript, Tailwind CSS, React Three Fiber).
+
+### 1.1 Decisions locked in
+
+- **Title:** KMITCoons. Neutral naming: no Hasbro names, tile names, cards or artwork anywhere in code, UI or data.
+- **Play modes:** local pass-and-play plus AI bots only. No database, accounts or network. Online rooms are out of scope; the engine is built so a sync layer can be added later.
+- **Platform:** desktop-first (latest Chrome, Edge, Firefox, Safari). The UI is responsive, but touch and mobile are not a target.
+- **Language:** English only, with all strings in one i18n-ready file.
+- **Timers:** human turn 60 s; bot 'thinking' delay 3 s.
+- **Persistence:** autosave to localStorage, resume from the lobby.
+- **Dice:** scripted animation driven by a seeded RNG, no physics engine.
+- **Rules base:** classic property-trading rules, adapted per map as specified in section 7.
+
+### 1.2 Out of scope
+
+Online multiplayer, accounts, chat, real-money purchases, mobile-first layouts, external assets (models, textures, fonts, sounds) and a map editor.
+
+### 1.3 Conventions
+
+- Requirement IDs: `FR-<area>-nn` functional, `NFR-nn` non-functional, `TC-nn` technical constraint.
+- Priority: **M** must, **S** should, **C** could. Every requirement has an acceptance criterion (AC) testable by observation or an automated engine test.
+- A **round** is complete when every active player has finished one turn. All money values are integers.
+- **Structure** means a house or hotel, or the map's equivalent (section 7).
+
+## 2. AI Studio constraints and tech stack
+
+The app must compile and run with zero external requests, because AI Studio previews fail on 404s and blocked CDNs. These constraints apply to every milestone.
+
+| ID | Requirement | Acceptance criteria |
+| --- | --- | --- |
+| TC-01 (M) | Stack: React 18+, TypeScript strict, Vite, Tailwind CSS, three, @react-three/fiber, @react-three/drei, zustand. No other runtime dependencies (no physics, postprocessing or audio libraries). | `npm run build` passes with zero TypeScript errors. |
+| TC-02 (M) | No external assets at runtime: no .glb/.gltf/.hdr/.png/.mp3/.woff files, no CDN fetches. | Network tab shows zero requests after the initial load. |
+| TC-03 (M) | Forbidden drei features because they fetch from CDNs: `Text`, `Environment` presets, `useGLTF`, `useFont`, URL-based `useTexture`. Allowed: `OrbitControls`, `Html`, `Billboard`, `RoundedBox`, `Instances`. | A grep for the forbidden imports returns nothing. |
+| TC-04 (M) | All labels, dice pips and patterns are drawn with `CanvasTexture`, cached by key and disposed on map change. | After five map switches, `renderer.info.memory.textures` returns to baseline. |
+| TC-05 (M) | All sound is synthesized with the Web Audio API; the AudioContext is created and resumed on the first user click. | Sounds play after the Start click in Chrome and Safari with no autoplay errors. |
+| TC-06 (M) | localStorage access is wrapped in try/catch; the app works when storage is blocked. | With storage disabled the game plays and the Resume button is hidden. |
+| TC-07 (M) | Engine and bot code are pure TypeScript with no React or three imports. Source files stay under 300 lines, one component per file. | A lint script fails on violations. |
+| TC-08 (M) | All randomness uses one seeded PRNG (mulberry32) whose state lives in the game state. `Math.random` is banned in the engine. | Same seed plus same action list gives an identical final state (automated test). |
+| TC-09 (M) | Tailwind utility classes only, plus one small globals file for canvas sizing. System font stack. | No `@import` of fonts; UI renders correctly offline. |
+| TC-10 (M) | An ErrorBoundary wraps the Canvas and the UI. A WebGL-unavailable screen is shown when needed, and a WebGL context-lost handler restores the scene. | Forcing context loss in dev tools recovers the board without losing game state. |
+| TC-11 (S) | A Low Graphics toggle disables shadows, caps pixel ratio at 1, and reduces geometry segments. | Toggle takes effect without reload and draw calls drop by at least 30%. |
+
+## 3. Lobby, house rules and player engine
+
+The lobby configures a match, then hands an immutable `MatchConfig` to the engine.
+
+| ID | Requirement | Acceptance criteria |
+| --- | --- | --- |
+| FR-LOB-01 (M) | Player count 2–8. Each of the 8 slots is set to Human, Bot Easy, Bot Medium, Bot Hard or Empty. | Start is disabled with fewer than 2 filled slots; 8 filled slots start correctly. |
+| FR-LOB-02 (M) | Per slot: display name (max 12 characters), token (8 procedural tokens, unique per match) and color (8 colorblind-safe colors, unique). | Duplicate token or color selection is blocked with a visible message. |
+| FR-LOB-03 (M) | 'Fill with bots' button fills Empty slots up to a chosen total with a chosen difficulty. | One click turns 2 humans plus a target of 6 into 4 added bots. |
+| FR-LOB-04 (M) | Map picker with 4 maps, each showing tile count, a mechanic summary and a mini top-down preview drawn on a 2D canvas. | Selecting a map updates the summary and the recommended starting cash. |
+| FR-LOB-05 (M) | Turn order: random by default (seeded), or 'highest roll goes first'. | Order is shown on the pre-game screen and matches the seed. |
+| FR-LOB-06 (M) | House rules (table below), shown with defaults and a Reset to defaults button. | Each toggle changes engine behavior as specified, verified by tests. |
+| FR-LOB-07 (M) | Pass-and-play handoff: a 'Pass to \<name>' banner appears whenever control moves from one human to another. | Banner shows for 1.5 s or until clicked; no action is possible while it shows. |
+| FR-LOB-08 (S) | Bot-only spectate match (0 humans) allowed with 2–8 bots. | Match runs to a winner without input. |
+| FR-LOB-09 (S) | Bot speed setting: Normal (3 s, default), Fast (1 s), Instant (0.2 s). | Delay between bot decisions matches the setting within 100 ms. |
+| FR-LOB-10 (M) | Resume button appears if a valid autosave exists; New Game asks before overwriting it. | Reload mid-match and Resume restores state exactly. |
+
+### 3.1 House rules
+
+| Rule | Options | Default | Behavior |
+| --- | --- | --- | --- |
+| Free Parking jackpot | Off / On | Off | When On, all taxes and card fines go to a pool shown on the Free Parking tile; landing there collects it. |
+| Double rent on full color set | Off / On | On | Unimproved properties in a complete set charge 2× base rent. |
+| Auctions | Off / On | On | When On, declining a purchase starts an auction. When Off, the tile stays unowned. |
+| Starting cash | 500 / 1000 / 1500 / 2000 / 2500 | 1500 (Map 3: 1000) | Cash each player starts with. |
+| Turn timer | Off / 30 s / 60 s / 90 s | 60 s | Applies to humans only. Expiry behavior is in FR-UI-08. |
+| Structure supply | Limited (32 + 12) / Unlimited | Limited | Limited supply makes building shortages possible. |
+| Round limit | Off / 30 / 50 rounds | Off | When reached, the player with the highest net worth wins. |
+| Salary on START | 100 / 200 / 300 | 200 (Map 3: 150) | Cash collected when passing or landing on START. |
+
+Even building, mortgaging and trading are always on.
+
+## 4. Core game rules
+
+The engine is a pure reducer: `applyAction(state, action) -> { state, events }`. Rendering and audio only consume `events`.
+
+### 4.1 Turn state machine
+
+`TURN_START` → `AWAIT_ROLL` → `MOVING` → `RESOLVE_TILE` → (`AWAIT_BUY_DECISION` → `AUCTION`) → `POST_ACTION` → `END_TURN`. A `DEBT` state can interrupt `RESOLVE_TILE` and `POST_ACTION`. Doubles return to `AWAIT_ROLL` after `POST_ACTION`.
+
+| ID | Requirement | Acceptance criteria |
+| --- | --- | --- |
+| FR-RUL-01 (M) | Roll two dice from the seeded RNG. Movement is the sum; passing or landing on START pays the salary. | Salary is paid exactly once per lap, including when landing exactly on START. |
+| FR-RUL-02 (M) | Doubles give an extra roll. A third consecutive double sends the player to Jail without resolving the tile. | Test: forced triple doubles ends in Jail, no rent or purchase. |
+| FR-RUL-03 (M) | Landing on an unowned property offers Buy at list price or Decline. Decline starts an auction if enabled (section 5). | Buy deducts cash and sets owner; Decline with auctions off leaves the tile unowned. |
+| FR-RUL-04 (M) | Landing on an owned, unmortgaged tile charges rent to the owner automatically. Mortgaged tiles charge nothing. | Cash conservation: payer loss equals owner gain in every case. |
+| FR-RUL-05 (M) | Property rent follows the tier tables in section 7.1. Full unimproved set doubles base rent if the house rule is on. Improved tiles use the structure rent. | Rent table test covers every tier at levels 0–5. |
+| FR-RUL-06 (M) | Transport rent is 25 / 50 / 100 / 200 for 1 / 2 / 3 / 4 owned. Utility rent is 4× the dice total with one utility owned and 10× with both. Card-forced moves to a transport pay double; to a utility pay 10× a fresh roll. | Unit tests for each ownership count and for card-forced cases. |
+| FR-RUL-07 (M) | Building requires owning the full color set with no mortgaged tile in it. Building must be even: no tile may differ from another in its set by more than one level. Cost is the tier's build cost per level. | Attempting an uneven build is rejected with a reason. |
+| FR-RUL-08 (M) | Selling a structure returns half its cost and must also be even. Level 5 (hotel equivalent) needs a free hotel from supply; with Limited supply, selling a hotel needs 4 free houses or the sale is refused. | Test for the 32 house / 12 hotel supply limits. |
+| FR-RUL-09 (M) | Mortgage value is 50% of price; a tile with structures cannot be mortgaged until they are sold. Unmortgage costs mortgage value plus 10%. | Cash deltas match exactly in tests. |
+| FR-RUL-10 (M) | Jail: entered by the Go To Jail tile, a card or triple doubles. While jailed the player may pay 50 before rolling, use a Get Out of Jail Free card, or roll for doubles (up to 3 tries). After the third failed roll they must pay 50 and move by that roll. Rent can still be collected while jailed. | State tests cover all exits; jailed players still receive rent. |
+| FR-RUL-11 (M) | Income and luxury tax tiles take a fixed amount per map (tables in section 7). Amounts go to the Free Parking pool when that rule is on. | Pool total equals the sum of payments since last collection. |
+| FR-RUL-12 (M) | Cards are drawn from per-map decks that reshuffle when exhausted; Get Out of Jail Free is held by the player until used. | No card repeats until the deck is exhausted; the held card is excluded from the draw pile. |
+| FR-RUL-13 (M) | Bankruptcy and win: the last non-bankrupt player wins, or the highest net worth at the round limit. Net worth = cash + unmortgaged price + mortgaged price × 0.5 + structure cost paid. | Winner screen shows ranking by net worth. |
+| FR-RUL-14 (S) | Every action is validated by the engine; invalid actions return an error event and never mutate state. | Fuzz test with 10,000 random actions leaves invariants intact. |
+
+### 4.2 Engine invariants (checked in dev builds)
+
+- Total cash in the game plus the Free Parking pool changes only through the Bank (salary, taxes, building purchases and sales, mortgages).
+- Every property has at most one owner; structure counts never exceed supply.
+- A player's position is always a valid tile index; a bankrupt player owns nothing.
+
+## 5. Auction, trading and debt resolution
+
+| ID | Requirement | Acceptance criteria |
+| --- | --- | --- |
+| FR-AUC-01 (M) | Declining a purchase (or a timer-expiry decline) starts a live auction open to every non-bankrupt player, including the decliner, when the Auctions rule is on. | Auction modal opens for all players within 300 ms of Decline. |
+| FR-AUC-02 (M) | Open ascending bids starting at 10. Quick-bid buttons +10, +50, +100 and a custom field. A bid cannot exceed the bidder's cash. | Over-cash bids are rejected with a message. |
+| FR-AUC-03 (M) | Countdown of 8 s that resets to 5 s on each new bid. When it reaches 0, the highest bidder wins and pays; with no bids the tile stays unowned. A player may Pass and cannot re-enter. | Test: two bidders, last bid wins, winner's cash drops by the bid. |
+| FR-AUC-04 (M) | Bots bid up to their valuation (section 6) with a 1–3 s random think delay inside the countdown. | Bots never bid above their cap or above cash minus their reserve. |
+| FR-TRD-01 (M) | Trade modal between the active player and any other non-bankrupt player. Each side offers any mix of properties, cash and Get Out of Jail Free cards. | Both sides' totals update live; empty-for-empty trades cannot be proposed. |
+| FR-TRD-02 (M) | Properties in a color set where any tile has structures cannot be traded until those structures are sold. | Such tiles are greyed out with a tooltip. |
+| FR-TRD-03 (M) | Mortgaged properties can be traded; the receiver must immediately pay 10% of the mortgage value, or unmortgage by paying in full, at the time of acceptance. | Acceptance fails if the receiver cannot afford the fee. |
+| FR-TRD-04 (M) | The target can Accept, Decline or Counter. Counter reopens the modal with the sides editable and roles reversed. Execution is atomic: all transfers happen together or none. | Test: invalid state at acceptance (cash spent meanwhile) cancels the whole trade. |
+| FR-TRD-05 (M) | A human may open a trade during their own turn in `AWAIT_ROLL` or `POST_ACTION`. A bot target answers within the bot delay. | Trade button is disabled in other states. |
+| FR-TRD-06 (S) | Out-of-turn trade proposals from humans, queued until the active player's turn ends. | Proposal appears as a notification and never interrupts a roll. |
+| FR-DBT-01 (M) | When a payment exceeds cash, the engine enters `DEBT` for that player, recording the amount and creditor (a player or the Bank). The debt panel shows the shortfall in real time. | Turn cannot advance until cash is at least the debt or bankruptcy is declared. |
+| FR-DBT-02 (M) | In `DEBT` the player can sell structures (even rule), mortgage properties, and trade. Each action updates the shortfall instantly with a sound and a log entry. | After raising enough cash, a Pay Debt button settles it. |
+| FR-DBT-03 (M) | Declare Bankruptcy is available at any time in `DEBT`. If the creditor is a player, all assets go to them (mortgaged tiles require the 10% fee or immediate unmortgage by the creditor) along with cards and remaining cash. If the creditor is the Bank, structures are removed and every property is auctioned in sequence. | Test: assets conserved; bankrupt player is removed from turn order. |
+| FR-DBT-04 (M) | Bots in `DEBT` run an automatic liquidation: sell structures from the highest-count sets that stay cheapest to lose, then mortgage lowest-rent tiles first, and declare bankruptcy only if assets cannot cover the debt. | Bot never declares bankruptcy when liquidation can cover the debt (test). |
+
+## 6. AI bot specification
+
+Bots are pure functions `decide(state, playerId, profile) -> Action`, so they run with the same engine as humans and can be tested headless. Every bot decision waits the configured delay (default 3 s), shows a 'thinking' indicator, and logs a one-line reason.
+
+### 6.1 Difficulty profiles
+
+| Parameter | Easy | Medium | Hard |
+| --- | --- | --- | --- |
+| Buys unowned property if cash after purchase is at least | 100 | 250 | dynamic reserve (6.2) |
+| Color-set completion weight on value | 1.0× | 1.5× | 2.0× |
+| Blocks an opponent's near-complete set | No | Sometimes (50%) | Yes |
+| Auction maximum bid as share of its own valuation | 70% | 100% | 115% (only for set completion) |
+| Builds when cash after building is at least | 200 | 300 | dynamic reserve |
+| Build target | Random complete set | Best rent-gain per cost | Best rent-gain per cost; stops at 3 levels while any rival can hit it next turn and cash is thin |
+| Mortgage use | Only in debt | In debt, and to fund a set completion | In debt, and to fund a set completion or build |
+| Proposes trades | Never | Never | Yes, at most 1 every 3 rounds |
+| Random 'mistake' chance on a decision | 15% | 5% | 0% |
+
+### 6.2 Evaluation rules
+
+| ID | Requirement | Acceptance criteria |
+| --- | --- | --- |
+| FR-BOT-01 (M) | Property value = list price × weight. Weight is 1.0 base; × the profile's set-completion factor if the tile completes the bot's own set; ×1.2 if it adds to a partial set; ×1.5 (Medium, Hard) if it blocks a rival's one-missing set; transports ×1.1 per transport already owned; utilities ×0.9. | Test: bot values a set-completing tile above its list price. |
+| FR-BOT-02 (M) | Cash reserve before bidding, buying or building: `reserve = baseReserve + dangerFactor × maxRentAhead`. `maxRentAhead` is the highest rent a rival could charge on the 12 tiles ahead of the bot. Base reserve: Easy 100, Medium 200, Hard 150 with dangerFactor 0 / 0.5 / 1.0. | Bot never spends below its reserve except to complete a set it values at 1.5× or more. |
+| FR-BOT-03 (M) | Build choice: for each buildable tile compute rent gain ÷ build cost; pick the highest that keeps cash at or above the reserve; build evenly. | Bot builds only on complete sets and never breaks the even rule. |
+| FR-BOT-04 (M) | Auction bidding: raise by the smallest increment while the current bid is below `maxBid = value × auctionShare` and `maxBid ≤ cash - reserve`; otherwise pass. | Bot final price never exceeds its cap in 1,000 simulated auctions. |
+| FR-BOT-05 (M) | Trade evaluation: score = (own net worth after) minus (own net worth before) plus set-completion bonuses (+60% of the tile's price for completing a set, −80% for giving a rival a complete set). Accept if score ≥ the threshold (Easy 0, Medium +5% of cash+assets, Hard +10%); decline a trade that hands a rival a full set unless compensation is at least twice the tile's price. | Test: bot declines giving away a set for a small cash sum. |
+| FR-BOT-06 (M) | Counter-offers: if the score is within 25% below the threshold, the bot asks for extra cash (up to the gap) or an extra low-value tile, and returns a counter once per proposal. | A trade ends after at most 2 counters. |
+| FR-BOT-07 (M) | Fair-trade guarantee: bots never propose a trade whose value for the receiver, by the bot's own scoring, is below 80% of what the bot gains. | Test on 500 generated offers. |
+| FR-BOT-08 (S) | Jail strategy: Hard pays to leave early while many sets are unowned (first 20 rounds) and stays inside when rivals have developed sets; Easy always pays; Medium uses a card first, then pays. | Observable in seeded replay logs. |
+| FR-BOT-09 (M) | Bots never act outside their turn except to bid in auctions, answer trades, and liquidate debt. | Engine rejects out-of-turn bot actions (test). |
+
+## 7. Maps
+
+Maps are data: a `MapDefinition` holds tiles, color groups, deck lists, a currency symbol and a mechanics id. Map-specific rules live in a `MapMechanics` module with three hooks: `modifyRent(ctx)`, `onLand(ctx)` and `onRoundEnd(ctx)`. The engine never branches on map names.
+
+### 7.1 Shared economy tiers
+
+Every property references a tier slot. Rents are listed as base / 1 level / 2 / 3 / 4 / level 5 (hotel equivalent).
+
+| Tier | Tile prices | Build cost per level | Rents for the first tiles; then for the last tile |
+| --- | --- | --- | --- |
+| T1 | 60, 60 | 50 | 2/10/30/90/160/250; 4/20/60/180/320/450 |
+| T2 | 100, 100, 120 | 50 | 6/30/90/270/400/550; 8/40/100/300/450/600 |
+| T3 | 140, 140, 160 | 100 | 10/50/150/450/625/750; 12/60/180/500/700/900 |
+| T4 | 180, 180, 200 | 100 | 14/70/200/550/750/950; 16/80/220/600/800/1000 |
+| T5 | 220, 220, 240 | 150 | 18/90/250/700/875/1050; 20/100/300/750/925/1100 |
+| T6 | 260, 260, 280 | 150 | 22/110/330/800/975/1150; 24/120/360/850/1025/1200 |
+| T7 | 300, 300, 320 | 200 | 26/130/390/900/1100/1275; 28/150/450/1000/1200/1400 |
+| T8 | 350, 400 | 200 | 35/175/500/1100/1300/1500; 50/200/600/1400/1700/2000 |
+
+T1 and T8 are two-tile groups and use both rent rows. Three-tile tiers use the first row for their first two tiles and the second row for the third. Map 3 builds some two-tile groups from T2, T5, T6 and T7; both tiles in those groups use the first row.
+
+### 7.2 Non-property tiles
+
+- **Transport:** price 200, mortgage 100, rent 25 / 50 / 100 / 200 for 1–4 owned.
+- **Utility:** price 150, mortgage 75, rent 4× or 10× the dice total.
+- **Taxes:** amounts per map, below. **Jail fine:** 50. **Salary:** set in the lobby.
+- **Currency symbol** is cosmetic: $ (Maps 1, 4), ₹ (Map 2), ¥ (Map 3). Internal values are identical integers.
+
+### 7.3 Shared 40-tile layout (Maps 1 and 2)
+
+Slot types repeat across both maps: only names and map mechanics differ. Maps 1 and 2 use the same prices, rents and tile order.
+
+| Idx | Slot | Map 1: Global Metros | Map 2: Indian Tech & Heritage |
+| --- | --- | --- | --- |
+| 0 | START | Departure Gate | Gateway |
+| 1 | T1 | Lagos | Varanasi |
+| 2 | Chest card | Chest | Chest |
+| 3 | T1 | Cairo | Madurai |
+| 4 | Income tax 200 | Income Tax | GST Payment |
+| 5 | Transport | Atlantic Air Hub | Delhi Metro Hub |
+| 6 | T2 | Bangkok | Lucknow |
+| 7 | Chance card | Chance | Chance |
+| 8 | T2 | Mexico City | Indore |
+| 9 | T2 | Istanbul | Bhubaneswar (M) |
+| 10 | Jail / visiting | Detention | Detention |
+| 11 | T3 | São Paulo | Jaipur |
+| 12 | Utility | Power Grid | Power Grid |
+| 13 | T3 | Madrid | Chandigarh |
+| 14 | T3 | Toronto | Nagpur |
+| 15 | Transport | Pacific Air Hub | Hyderabad Metro Hub |
+| 16 | T4 | Mumbai | Visakhapatnam (M) |
+| 17 | Chest card | Chest | Chest |
+| 18 | T4 | Seoul | Kochi (M) |
+| 19 | T4 | Berlin | Coimbatore |
+| 20 | Free Parking | Free Parking | Free Parking |
+| 21 | T5 | Sydney | Ahmedabad |
+| 22 | Chance card | Chance | Chance |
+| 23 | T5 | Los Angeles | Pune |
+| 24 | T5 | Paris | Kolkata (M) |
+| 25 | Transport | Equator Air Hub | Bengaluru Metro Hub |
+| 26 | T6 | Singapore | Noida |
+| 27 | T6 | Hong Kong | Gurugram |
+| 28 | Utility | Water Works | Water Works |
+| 29 | T6 | London | Chennai (M) |
+| 30 | Go To Jail | Go To Jail | Go To Jail |
+| 31 | T7 | Shanghai | Hyderabad |
+| 32 | T7 | San Francisco | Bengaluru |
+| 33 | Chest card | Chest | Chest |
+| 34 | T7 | Tokyo | Navi Mumbai (M) |
+| 35 | Transport | Polar Air Hub | Mumbai–Ahmedabad Bullet Train |
+| 36 | Chance card | Chance | Chance |
+| 37 | T8 | New York | Delhi |
+| 38 | Luxury tax 100 | Luxury Tax | Luxury Cess |
+| 39 | T8 | Dubai | Mumbai (M) |
+
+(M) marks a Monsoon-flagged tile on Map 2. Color groups are the tier groups: T1 tiles 1 and 3; T2 tiles 6, 8, 9; T3 tiles 11, 13, 14; T4 tiles 16, 18, 19; T5 tiles 21, 23, 24; T6 tiles 26, 27, 29; T7 tiles 31, 32, 34; T8 tiles 37, 39.
+
+### 7.4 Map 1 mechanics: Global Metros
+
+| ID | Requirement | Acceptance criteria |
+| --- | --- | --- |
+| FR-MAP-01 (M) | Classic balanced economy: no modifiers, currency $, structures are Houses (levels 1–4) and Hotels (level 5), shared Chance and Chest decks only. | Engine test with the base decks reproduces the rent tables exactly. |
+
+### 7.5 Map 2 mechanics: Indian Tech & Heritage Circuit
+
+| ID | Requirement | Acceptance criteria |
+| --- | --- | --- |
+| FR-MAP-02 (M) | Currency ₹. Structures are Office Floors (levels 1–4) and a Tech Park (level 5). | UI and 3D buildings use these names and shapes. |
+| FR-MAP-03 (M) | Event schedule: at the end of every 5th round, roll a global event: 40% Startup Boom, 40% Monsoon Tax, 20% none. Only one event is active at a time; a new roll is skipped while one is running. A banner announces it and a HUD chip shows its name and rounds left. | Seeded run shows the same events on replay. |
+| FR-MAP-04 (M) | **Startup Boom:** one random group among T6 and T7 gets rent ×1.5 for 3 rounds. A player who buys a tile in that group during the boom receives a ₹50 grant from the Bank. | Rent on the boom group is exactly 1.5× (rounded up) while active, and 1× afterwards. |
+| FR-MAP-05 (M) | **Monsoon Tax:** lasts 2 rounds. When it starts, every owner of Monsoon-flagged tiles pays the Bank ₹15 per flagged tile plus ₹10 per structure level on them (debt flow applies). While it lasts, rent on flagged tiles is reduced by 25%. | Test: owner of Mumbai at level 3 pays 15 + 30 = 45 at event start. |
+| FR-MAP-06 (S) | **Hubs:** the Bullet Train hub charges 1.5× transport rent. Fast-Travel: instead of rolling, a player standing on a hub may pay ₹50 to move to another hub, resolving it normally; no START salary is paid. | Fast-Travel is offered only from a hub and only once per turn. |
+
+### 7.6 Map 3: Cyberpunk Neo-Tokyo (32 tiles, Blitz)
+
+Economy: currency ¥, default starting cash 1000, salary 150, all rents ×1.5 (rounded up to the nearest 5), build costs unchanged. Structures are Neon Floors (levels 1–4) and a Neon Skyscraper (level 5). One deck only: Net Event (no Chest). Data Tax is 150. Jail is Firewall Lockdown. Each side has 7 tiles between corners.
+
+| Idx | Type | Name | Tier / group |
+| --- | --- | --- | --- |
+| 0 | START | Power On | corner |
+| 1 | Property | Scrapyard Row | T1, group A |
+| 2 | Card | Net Event |  |
+| 3 | Property | Rust Alley | T1, group A |
+| 4 | Transport | Maglev Line A |  |
+| 5 | Property | Ramen Circuit | T2 (100), group B |
+| 6 | Hack | Hack Node Alpha |  |
+| 7 | Property | Arcade Strip | T2 (100), group B |
+| 8 | Jail | Firewall Lockdown | corner |
+| 9 | Property | Cargo Net | T3 (140), group C |
+| 10 | Utility | Fusion Reactor |  |
+| 11 | Property | Port Mainframe | T3 (140), group C |
+| 12 | Transport | Maglev Line B |  |
+| 13 | Tax | Data Tax 150 |  |
+| 14 | Property | Cable Harbor | T3 (160), group C |
+| 15 | Hack | Hack Node Beta |  |
+| 16 | Free Parking | Neon Plaza | corner |
+| 17 | Property | Synth Market | T5 (220), group D |
+| 18 | Card | Net Event |  |
+| 19 | Property | Chrome Plaza | T5 (220), group D |
+| 20 | Transport | Maglev Line C |  |
+| 21 | Property | Hologram Row | T6 (260), group E |
+| 22 | Hack | Hack Node Gamma |  |
+| 23 | Property | Skybridge | T6 (260), group E |
+| 24 | Go To Jail | System Crash | corner |
+| 25 | Property | Aether Tower | T7 (300), group F |
+| 26 | Utility | Server Farm |  |
+| 27 | Property | Quantum Plaza | T7 (300), group F |
+| 28 | Transport | Maglev Line D |  |
+| 29 | Card | Net Event |  |
+| 30 | Property | Zenith Core | T8 (350), group G |
+| 31 | Property | Omega Citadel | T8 (400), group G |
+
+| ID | Requirement | Acceptance criteria |
+| --- | --- | --- |
+| FR-MAP-07 (M) | **Hack tiles** (6, 15, 22): on landing, the player may Decline or pay ¥50 to the Bank to run one hack on a rival who owns at least one tile. A hacker may have only one active hack at a time. | Hack option never appears when no rival owns a tile. |
+| FR-MAP-08 (M) | **Freeze:** choose one rival color group (or single tile); its rent is 0 for 2 rounds. **Siphon:** for 3 rounds, 30% of the next rent the target collects is paid to the hacker instead (the payer still pays 100%). Whichever expires or triggers first ends it. | Test: a ¥200 rent under Siphon pays the owner ¥140 and the hacker ¥60. |
+| FR-MAP-09 (M) | **Defenses:** Neon Skyscraper tiles are immune to Freeze. A held 'Firewall' Net Event card blocks one hack and is consumed. | Frozen-group selection excludes Skyscraper tiles. |
+| FR-MAP-10 (M) | Hack feedback: green matrix-rain particles on the target tiles, an ice-blue lock icon with a countdown on frozen tiles, and a HUD list of active hacks. | Effects clear exactly when the hack expires. |
+| FR-MAP-11 (M) | Bots: Easy picks a random rival and mode; Medium and Hard pick the rival with the highest expected rent and prefer Freeze against a developed group, Siphon otherwise. Bots hack only if cash after the fee is at least their reserve. | Seeded replay shows the choice and its logged reason. |
+| FR-MAP-12 (M) | Blitz pacing: the round limit defaults to 30 on this map and can be changed in the lobby. | Match ends at the limit with the highest net worth winning. |
+| FR-MAP-13 (S) | Neon Skyscraper level 5 pulses with an emissive animation and adds a vertical light beam. | Visible at the default camera and absent in Low Graphics (static glow). |
+
+### 7.7 Map 4: Island Resort Tycoon (36 tiles)
+
+Economy: standard tier rents, currency $. Structures are Bungalows (levels 1–4) and a Resort (level 5). Decks: Chance and Chest with island-themed cards. Taxes: Tourism Tax 200 (tile 25), Resort Fee 100 (tile 32). Jail is Coast Guard Hold. Each side has 8 tiles between corners. Each color group is a resort zone.
+
+| Idx | Type | Name | Zone / tier |
+| --- | --- | --- | --- |
+| 0 | START | Arrival Pier | corner |
+| 1 | Property | Driftwood Cove | Z1 Sandy Shallows, T1 |
+| 2 | Card | Chest |  |
+| 3 | Property | Tide Pool Beach | Z1, T1 |
+| 4 | Transport | Ferry Dock North |  |
+| 5 | Property | Snorkel Point | Z2 Coral Bay, T2 |
+| 6 | Card | Chance |  |
+| 7 | Property | Turtle Cove | Z2, T2 |
+| 8 | Property | Reef Lodge | Z2, T2 |
+| 9 | Jail | Coast Guard Hold | corner |
+| 10 | Property | Palm Villas | Z3 Palm Grove, T3 |
+| 11 | Utility | Desalination Plant |  |
+| 12 | Property | Hammock Row | Z3, T3 |
+| 13 | Property | Coconut Court | Z3, T3 |
+| 14 | Transport | Ferry Dock East |  |
+| 15 | Property | Lagoon Spa | Z4 Lagoon Club, T4 |
+| 16 | Card | Chest |  |
+| 17 | Property | Kayak Marina | Z4, T4 |
+| 18 | Free Parking | Beach Jackpot | corner |
+| 19 | Property | Sunset Pier | Z4, T4 |
+| 20 | Card | Chance |  |
+| 21 | Property | Lava Lookout | Z5 Volcano Ridge, T5 |
+| 22 | Property | Hot Springs | Z5, T5 |
+| 23 | Transport | Ferry Dock South |  |
+| 24 | Property | Crater Camp | Z5, T5 |
+| 25 | Tax | Tourism Tax 200 |  |
+| 26 | Property | Yacht Harbor | Z6 Marina Royale, T6 |
+| 27 | Go To Jail | Coast Guard Patrol | corner |
+| 28 | Property | Dive Center | Z6, T6 |
+| 29 | Utility | Solar Farm |  |
+| 30 | Property | Regatta Club | Z6, T6 |
+| 31 | Transport | Ferry Dock West |  |
+| 32 | Tax | Resort Fee 100 |  |
+| 33 | Property | Sky Bungalows | Z7 Royal Atoll, T7 |
+| 34 | Property | Overwater Suites | Z7, T7 |
+| 35 | Property | Grand Atoll Resort | Z7, T7 |
+
+| ID | Requirement | Acceptance criteria |
+| --- | --- | --- |
+| FR-MAP-14 (M) | **Crowd:** when rent is charged on a zone tile, count the distinct players other than the payer whose tokens stand on any tile of that zone. | Count is correct with 8 tokens across a zone (test). |
+| FR-MAP-15 (M) | **Crowd multiplier:** rent × min(2.0, 1 + 0.25 × crowd), applied after structure rent and the full-set rule. A live badge such as '×1.5' shows on each zone. | Four others in the zone gives exactly ×2.0. |
+| FR-MAP-16 (M) | **Peak Season:** if 3 or more distinct players landed in a zone within the last 2 rounds, add +0.25 to that zone's multiplier (the 2.0 cap still applies) until the condition lapses. Zone arch lights glow warm yellow and a banner appears. | Peak flag clears after 2 rounds with fewer than 3 landings. |
+| FR-MAP-17 (M) | Crowd visuals: a small instanced 'tourist' marker per player standing in a zone, and animated arch lights. | Markers update within one frame of a token landing. |
+| FR-MAP-18 (S) | Bots add the average crowd multiplier of the last 10 landings in a zone to their rent estimates when valuing tiles in it. | Hard bots value a busy zone above an empty zone of the same tier (test). |
+
+## 8. Cards
+
+Cards are data: `{ id, deck, text, effect }` where `effect` is a typed union (`gain`, `pay`, `payEach`, `collectEach`, `moveTo`, `moveBack`, `moveNearest`, `goToJail`, `repairs`, `scaled`, `hold`, `freeLevel`, `freeHack`). Each map lists which decks it uses. The base decks are shuffled once per match from the seed and reshuffled when exhausted. Text uses neutral wording only.
+
+### 8.1 Base decks (all maps except where stated)
+
+| ID | Chance deck | Effect |
+| --- | --- | --- |
+| C01 | Advance to START | Move to 0, collect salary |
+| C02 | Advance to the highest-priced property | Move there, salary if passing START |
+| C03, C04 | Advance to the nearest Transport | Pay owner double rent, or may buy if unowned |
+| C05 | Advance to the nearest Utility | Pay 10× a fresh dice roll if owned, or may buy |
+| C06 | Bank dividend | Collect 50 |
+| C07 | Get Out of Jail Free | Held until used |
+| C08 | Go back 3 spaces | Move back 3, resolve the tile |
+| C09 | Go directly to Jail | Jail, no salary |
+| C10 | Make repairs | Pay 25 per structure level, 100 per level-5 structure |
+| C11 | Speeding fine | Pay 15 |
+| C12 | Take a trip to the first Transport | Move there, salary if passing START |
+| C13 | Elected chair | Pay each other player 50 |
+| C14 | Investment matures | Collect 150 |
+| C15 | Win a contest | Collect 100 |
+| C16 | Advance to Free Parking | Move there |
+
+| ID | Chest deck | Effect |
+| --- | --- | --- |
+| H01 | Advance to START | Move to 0, collect salary |
+| H02 | Bank error in your favor | Collect 200 |
+| H03 | Doctor's fee | Pay 50 |
+| H04 | Sell stock | Collect 50 |
+| H05 | Get Out of Jail Free | Held until used |
+| H06 | Go directly to Jail | Jail, no salary |
+| H07 | Holiday fund matures | Collect 100 |
+| H08 | Tax refund | Collect 20 |
+| H09 | Birthday | Collect 10 from each other player |
+| H10 | Life insurance matures | Collect 100 |
+| H11 | Hospital fees | Pay 100 |
+| H12 | School fees | Pay 50 |
+| H13 | Consultancy fee | Collect 25 |
+| H14 | Street repairs | Pay 40 per structure level, 115 per level-5 structure |
+| H15 | Beauty contest | Collect 10 |
+| H16 | Inheritance | Collect 100 |
+
+Map 3 uses only the Chance deck, renamed Net Event, with C07 (Get Out of Jail Free) kept and the cards below added.
+
+### 8.2 Map-specific cards (added to the Chance deck)
+
+| Map | Card | Effect |
+| --- | --- | --- |
+| 1 | Frequent flyer | Advance to the nearest Transport; no rent if owned by another player |
+| 1 | Currency swing | Collect 10% of your cash (min 20, max 150) |
+| 1 | Port fees | Pay 25 per Transport you own |
+| 1 | Trade fair | Collect 30 per tile in your largest color group |
+| 1 | Market crash | Pay 10% of your cash (min 20, max 150) |
+| 1 | City upgrade grant | Build one level free on an eligible tile; if none, collect 50 |
+| 2 | Startup funding round | Collect 100, plus 50 if Startup Boom is active |
+| 2 | Flood relief | Collect 20 per Monsoon-flagged tile you own |
+| 2 | Metro pass | Advance to the nearest hub; no rent |
+| 2 | Cricket final | Collect 15 from every other player |
+| 2 | Festival season | Collect 10 per property you own |
+| 2 | Fuel price hike | Pay 20 per Transport you own |
+| 2 | Heritage grant | Collect 75 |
+| 3 | Firewall | Held; blocks one hack, then discarded |
+| 3 | Data breach | Pay 100 |
+| 3 | Crypto windfall | Collect 150 |
+| 3 | Power surge | Pay 20 per Neon level on your tiles |
+| 3 | Drone delivery | Advance to the nearest Maglev Line; no rent |
+| 3 | Reboot | Advance to START and collect salary |
+| 3 | Zero-day | Run one free hack (fee waived); if no valid target, collect 50 |
+| 3 | Neon festival | Collect 25 per Neon level on your tiles (max 200) |
+| 4 | Cruise ship arrives | Advance to the nearest Ferry Dock; no rent |
+| 4 | Hurricane warning | Pay 20 per Bungalow level, 100 per Resort |
+| 4 | Tourism boom | Collect 25 per other player in your current zone (min 25) |
+| 4 | Lost luggage | Pay 50 |
+| 4 | Beach party | Collect 20 from each other player standing in your zone |
+| 4 | Island hopping | Advance to any tile of your choice within 6 tiles ahead |
+| 4 | Lucky catch | Collect 120 |
+
+| ID | Requirement | Acceptance criteria |
+| --- | --- | --- |
+| FR-CRD-01 (M) | Drawing a card shows a flip animation and a modal with the text for 2.5 s (click to dismiss), then applies the effect. Effects that need a choice (Island hopping, City upgrade grant) show a picker. | Effect is applied exactly once and logged with the card ID. |
+| FR-CRD-02 (M) | Held cards (Get Out of Jail Free, Firewall) are shown in the player panel, can be traded (Get Out of Jail Free only), and are removed from the draw pile while held. | A held card never appears in a draw until it is used. |
+| FR-CRD-03 (M) | Card effects that cause payments use the debt flow; effects that move a player resolve the destination tile normally. | Test: card sending a player onto an owned tile charges rent. |
+
+## 9. 3D board, tokens, dice, buildings and camera
+
+All geometry is procedural. The scene reads game events from the presentation queue (section 11) and never mutates game state.
+
+### 9.1 Board and tiles
+
+World unit: one interior tile is 1.0 wide × 1.5 deep; corners are 1.5 × 1.5. Interior tiles per side: 9 on the 40-tile maps, 7 on Map 3, 8 on Map 4. START sits at the bottom-right and play runs counter-clockwise. A pure function `tileTransform(index, map)` returns position and yaw, and is unit-tested for all four maps.
+
+| ID | Requirement | Acceptance criteria |
+| --- | --- | --- |
+| FR-3D-01 (M) | Board slab, tiles, color bands and the center area are built from `BoxGeometry` or `RoundedBox`; repeated parts use `InstancedMesh`. | Draw calls stay at or under 300 on every map (renderer.info). |
+| FR-3D-02 (M) | Tile labels are `CanvasTexture`s (256×384, corners 384×384) showing name, price and an icon drawn with canvas paths (train, bulb, drop, question mark, chest, lock, wave). Text auto-fits; system font stack. | No label overflows its tile; zero font requests. |
+| FR-3D-03 (M) | Color groups use color plus a distinct pattern (stripes, dots, checks, waves, zigzag, grid, diamonds, solid) for colorblind players. | Each group is distinguishable in a grayscale screenshot. |
+| FR-3D-04 (M) | Center area shows a map-themed logo, two card piles, the dice tray and the Free Parking pool amount. | Pool value updates within one frame of a change. |
+| FR-3D-05 (M) | Owned tiles show an owner-color strip and a small plinth; mortgaged tiles show a hatched overlay and desaturation. | State changes are visible within 0.3 s. |
+| FR-3D-06 (M) | Hover pulses a tile's emissive color; click opens the property card. Raycasting uses simple hit boxes only. | Hover and click work on all 40 tiles with 8 tokens present. |
+| FR-3D-07 (M) | Eight procedural tokens: Car, Top Hat, Ship, Rocket, Crown, Boot, Thimble, Robot. Built from boxes, cylinders, cones, lathe and extrude shapes, each under 1,500 triangles, tinted with the player color and standing on a ring base. | All eight are distinguishable at the default camera. |
+| FR-3D-08 (M) | Token movement: one hop per tile, 0.30 s each (0.18 s when the move exceeds 12 tiles), parabolic arc 0.35 high, 8% squash and stretch, with a dust ring on landing and a rising-pitch hop sound. Teleports (cards, jail) shrink for 0.4 s, move, and grow back. | Token ends exactly on the engine's tile; no drift after 1,000 moves. |
+| FR-3D-09 (M) | Up to 8 tokens on one tile occupy fixed grid slots by player index; Jail has separate 'in jail' and 'just visiting' slots. | No two tokens overlap on any tile. |
+| FR-3D-10 (M) | Two dice are `RoundedBox` cubes with canvas pip textures. The result is chosen first by the engine's RNG; the animation (1.4 s) throws from the active player's side, bounces twice with decaying height, tumbles by quaternion interpolation, and settles with the exact result face up. | Face-up value matches the engine in 1,000 of 1,000 automated rolls. |
+| FR-3D-11 (S) | Click or Space skips to the settled state. Reduced Motion replaces the throw with a 0.3 s fade-in. | Skip never changes the result. |
+
+### 9.2 Buildings
+
+| ID | Requirement | Acceptance criteria |
+| --- | --- | --- |
+| FR-3D-12 (M) | Structures appear with a drop-in and bounce (0.4 s) and disappear with a shrink (0.25 s). Levels 1–4 are small units spaced along the tile's inner edge; level 5 replaces them with one large unit. | Building count on screen always equals engine levels. |
+| FR-3D-13 (M) | Each building type is one `InstancedMesh` with capacity 32 level 1–4 units and 12 level-5 units on Limited supply, 200 and 80 on Unlimited. | No per-building mesh objects are created at runtime. |
+| FR-3D-14 (M) | Style per map: Map 1 gabled houses and window-gridded hotel blocks; Map 2 stacked glass office floors and a Tech Park tower with a dish; Map 3 emissive neon floor slabs and a Skyscraper with spire and light beam; Map 4 thatched bungalow cones and a resort pavilion with a pool plane. | A reviewer can tell the four sets apart at the default camera. |
+
+### 9.3 Camera
+
+| ID | Requirement | Acceptance criteria |
+| --- | --- | --- |
+| FR-3D-15 (M) | Presets: **Isometric Overview** (perspective, 45° azimuth, 50° elevation, frames the whole board on any map), **Follow Active Player** (smoothed chase camera behind the token, retargets on turn change), **Top-Down** (straight down, 8% margin). Transitions take 0.8 s ease-in-out; keys 1, 2, 3. | Each preset shows the full board or the active token without clipping on 1366×768 and 1920×1080. |
+| FR-3D-16 (M) | Free orbit via `OrbitControls` in Isometric and Top-Down with damping, polar limits 15°–80° and zoom limits. Dragging in Follow pauses following for 5 s. | Camera can never go below the board plane. |
+| FR-3D-17 (S) | Cinematic setting (default On): the camera eases to a dice close-up during a roll and back afterwards. | Setting off keeps the camera fixed during rolls. |
+
+### 9.4 Lighting, backdrops and effects
+
+| ID | Requirement | Acceptance criteria |
+| --- | --- | --- |
+| FR-3D-18 (M) | One hemisphere light plus one directional light with soft shadows (1024 map, 2048 on High); ACES tone mapping; no HDR environment. | No environment-map network request. |
+| FR-3D-19 (M) | Procedural backdrops: Map 1 gradient sky and ground; Map 2 sunset gradient with a silhouette skyline; Map 3 night with fog, instanced skyline towers and emissive windows; Map 4 animated water plane and low-poly palms. Glow is faked with additive sprites; no postprocessing library. | Each map is recognizable from a screenshot with the HUD hidden. |
+| FR-3D-20 (S) | Effects: coin burst on money transfer (max 24 particles), confetti on win, matrix rain and lock icons for hacks, arch lights for Peak Season. | Particle counts stay under budget on 8-player matches. |
+
+## 10. UI/UX, banking, audio and accessibility
+
+The 3D canvas fills the window; translucent Tailwind panels float above it. Minimum supported window is 1280×720.
+
+### 10.1 Interface and digital banking
+
+| ID | Requirement | Acceptance criteria |
+| --- | --- | --- |
+| FR-UI-01 (M) | Layout: top bar (map name, round counter, active-event chip, turn timer, settings); left net-worth leaderboard; right panel with Actions, Properties and Log tabs; bottom action bar. | No panel overlaps another at 1280×720. |
+| FR-UI-02 (M) | Action bar buttons: Roll, Buy, Decline, Build/Sell, Mortgage, Trade, Pay Jail Fine, Use Card, Fast-Travel (Map 2), End Turn. Only legal actions are enabled; disabled ones explain why in a tooltip. | Every disabled button has a reason string. |
+| FR-UI-03 (M) | **Live net-worth leaderboard:** players sorted by net worth with cash, property count, status (jail, bankrupt) and a bot-difficulty badge. Values count up over 0.5 s and show a delta arrow. Clicking a row opens that player's portfolio. | Order updates within one frame of any engine change. |
+| FR-UI-04 (M) | **Transaction history:** every money movement is logged as round.turn, payer → payee, amount and reason (rent, tax, card, trade, auction, build, mortgage, salary, event). Filter by player; last 500 kept; 'Copy as text'. | Sum of all log lines reconciles with every balance (test). |
+| FR-UI-05 (M) | **Manage Properties modal:** tiles grouped by color with set progress, rent ladder, build, sell and mortgage buttons, cost preview, and a plain-language reason when an even-build or mortgage rule blocks an action. | A blocked action always shows the rule that blocks it. |
+| FR-UI-06 (M) | Property card on hover and click: tier rents, owner, structure level, mortgage value, and map flags (Monsoon, zone crowd, frozen). | Card matches engine data for every tile. |
+| FR-UI-07 (M) | **Debt panel:** a banner with creditor, amount owed and the live shortfall, with a 'Suggest what to sell' helper that highlights the cheapest assets to give up. Pay Debt and Declare Bankruptcy buttons follow section 5. | Shortfall updates after each sale or mortgage. |
+| FR-UI-08 (M) | **Turn timer:** a ring on the main action button, pulsing and ticking in the last 10 s. On expiry: roll if awaiting a roll, decline a purchase, pass in an auction, end the turn after the post-roll phase, cancel an open trade, and run the bot liquidation in debt. Three consecutive expiries give control to an Easy bot with a 'Take back control' button. | Each expiry case has an automated test. |
+| FR-UI-09 (M) | Feedback: toasts for events; floating +/− amounts above the token; coin-flow animation between leaderboard rows; sound on every money event. | Every log entry has a matching visual and sound. |
+| FR-UI-10 (M) | Win screen with ranking by net worth, stats (rent collected, properties, bankruptcies), Play Again (same config, new seed) and New Game. | Stats match the transaction log. |
+| FR-UI-11 (M) | Settings: master, effects and music volume, mute, Low Graphics, Cinematic camera, Reduced Motion, High Contrast, bot speed, UI scale 90–125%, keyboard help. Saved to localStorage. | Settings persist across reload. |
+
+### 10.2 Audio (Web Audio API only)
+
+| ID | Requirement | Acceptance criteria |
+| --- | --- | --- |
+| FR-AUD-01 (M) | One `AudioEngine` service with a master gain and a compressor, a polyphony limit of 8, and these synthesized effects: dice rattle (filtered noise bursts plus 180 Hz triangle clacks), hop (sine blip rising 30 Hz per step), coin (sine pings at 988 and 1319 Hz), buy (major-triad arpeggio), rent (two descending tones), card flip (noise swish), jail (110 Hz sawtooth), auction tick, hack (bit-crushed square), bankruptcy (descending minor), win (six-note ascending arpeggio) and error (low buzz). | Each effect plays on its trigger event; none clip at full volume. |
+| FR-AUD-02 (C) | Generative ambient loop per map from a step sequencer with scheduling lookahead, off by default. | Loop is gapless for 10 minutes. |
+
+### 10.3 Accessibility and language
+
+| ID | Requirement | Acceptance criteria |
+| --- | --- | --- |
+| FR-ACC-01 (M) | Keyboard: Space roll, B buy, D decline, E end turn, T trade, M manage, 1/2/3 camera presets, Esc close. Modals are focus-trapped with `role=dialog` and `aria-modal`. | A full turn can be played with the keyboard alone. |
+| FR-ACC-02 (M) | Eight colorblind-safe player colors (Okabe–Ito based), group patterns (FR-3D-03) and a number badge on each token plinth. | Colors stay distinguishable in a protanopia simulation. |
+| FR-ACC-03 (M) | Reduced Motion (on by default when `prefers-reduced-motion` is set): short 0.1 s steps instead of hop arcs, camera cuts, no particles or shake. | Setting changes behavior without reload. |
+| FR-ACC-04 (S) | High Contrast: opaque panels, thick outlines, text contrast of at least 4.5:1, minimum font size 14 px. | Automated contrast check passes on all panels. |
+| FR-ACC-05 (S) | An ARIA live region announces turn changes, rolls and payments. | Announcements appear in a screen reader log. |
+| FR-I18N-01 (M) | All user-facing text lives in `strings.ts` and is read with `t(key, params)`. Language is English only. | A grep finds no hard-coded UI strings in components. |
+
+## 11. Software architecture
+
+The engine is the only place game rules live. Humans and bots send it actions; it returns new state plus typed events; the scene, UI and audio only read that output.
+
+&#91;embedded content: architecture layers · data flow left to right\]
+
+Human and bot actions enter the engine; its state and events flow through the store to the scene, UI and audio, and to autosave.
+
+### 11.1 Layers
+
+| Layer | Responsibility | Rule |
+| --- | --- | --- |
+| `engine/` | Reducer, turn phases, rent, auctions, trades, debt, cards, map mechanics, seeded RNG | No React or three imports |
+| `bots/` | `decide()` per difficulty, valuation, trade evaluation | Uses engine selectors only |
+| `store/` | Zustand `gameStore` (state, event queue), `uiStore` (modals, settings) | Single source of truth for the UI |
+| `scene/` | React Three Fiber components: Board, Tiles, Tokens, Dice, Buildings, CameraRig, Backdrop, Effects | Reads state; never mutates it |
+| `ui/` | Tailwind panels and modals | Dispatches actions only |
+| `services/` | `AudioEngine`, `storage`, `textures` (canvas cache), `strings` | No game logic |
+
+### 11.2 Presentation and persistence
+
+| ID | Requirement | Acceptance criteria |
+| --- | --- | --- |
+| FR-ARC-01 (M) | The engine emits typed events (`DiceRolled`, `TokenMoved` with its path, `MoneyMoved`, `TileBought`, `StructureChanged`, `CardDrawn`, `EventStarted`, `HackApplied`, `PlayerBankrupt`, `GameWon`). The store queues them; scene and audio play them in order. Input and bot decisions stay locked until the queue is idle. | A human cannot act mid-animation; 'skip' drains the queue in under 200 ms and leaves visuals equal to state. |
+| FR-ARC-02 (M) | Scene components render from the latest state snapshot plus the current animation, and snap to the snapshot when an animation is skipped. | After any skip, every token and building matches the engine. |
+| FR-ARC-03 (M) | A bot driver hook dispatches one bot action per tick when the actor is a bot and the queue is idle, after the configured delay. | No duplicate dispatch under React StrictMode (test). |
+| FR-ARC-04 (M) | Autosave `{ version, config, state }` to the key `kmitcoons:save:v1` at the end of every turn. A version mismatch discards the save with a message. | Reload at any turn boundary resumes identically. |
+| FR-ARC-05 (S) | `?debug=1` shows FPS, draw calls, a state inspector and a 'Simulate 100 bot games' button that runs the engine headless and reports invariant violations. | Simulation finishes 100 games with zero violations. |
+| FR-ARC-06 (M) | Engine exceptions are caught; a recovery dialog offers to reload the last autosave. | A thrown error never leaves a blank screen. |
+
+### 11.3 Core types
+
+```ts
+type TileKind = 'start' | 'property' | 'transport' | 'utility' | 'tax' | 'card' | 'jail' | 'goToJail' | 'freeParking' | 'hack';
+interface Tile { index: number; kind: TileKind; name: string; tier?: string; group?: string; price?: number; amount?: number; deck?: 'chance' | 'chest'; flags?: string[] }
+interface MapDefinition { id: 'metros' | 'india' | 'neotokyo' | 'island'; name: string; tiles: Tile[]; groups: Group[]; currency: string; mechanics: string; decks: DeckId[] }
+interface PlayerState { id: string; name: string; kind: 'human' | 'bot'; difficulty?: 'easy' | 'medium' | 'hard'; token: TokenId; color: string; cash: number; position: number; jail: { in: boolean; tries: number }; cards: HeldCard[]; bankrupt: boolean }
+interface OwnedTile { owner: string | null; level: 0 | 1 | 2 | 3 | 4 | 5; mortgaged: boolean }
+interface GameState { version: 1; map: MapId; config: MatchConfig; players: PlayerState[]; tiles: Record<number, OwnedTile>; turn: { player: string; phase: Phase; doubles: number; round: number }; pending?: Debt | Auction | TradeOffer | CardChoice | HackChoice; pool: number; decks: DeckState; modifiers: ActiveModifier[]; supply: { houses: number; hotels: number }; rng: number; log: LogEntry[] }
+type Action =
+  | { type: 'ROLL' } | { type: 'BUY' } | { type: 'DECLINE' } | { type: 'END_TURN' } | { type: 'TIMEOUT' }
+  | { type: 'BID'; player: string; amount: number } | { type: 'PASS_BID'; player: string }
+  | { type: 'BUILD'; tile: number } | { type: 'SELL'; tile: number } | { type: 'MORTGAGE'; tile: number } | { type: 'UNMORTGAGE'; tile: number }
+  | { type: 'PROPOSE_TRADE'; offer: TradeOffer } | { type: 'RESPOND_TRADE'; accept: boolean; counter?: TradeOffer }
+  | { type: 'PAY_JAIL' } | { type: 'USE_CARD'; card: string } | { type: 'FAST_TRAVEL'; to: number }
+  | { type: 'HACK'; target: string; mode: 'freeze' | 'siphon'; scope: number | string }
+  | { type: 'PAY_DEBT' } | { type: 'BANKRUPT' };
+```
+
+### 11.4 Suggested file structure
+
+```text
+src/
+  engine/    reducer.ts rules.ts rent.ts jail.ts auction.ts trade.ts debt.ts cards.ts rng.ts selectors.ts
+    mechanics/  metros.ts india.ts neotokyo.ts island.ts
+  data/      tiers.ts decks.ts maps/ metros.ts india.ts neotokyo.ts island.ts
+  bots/      brain.ts profiles.ts valuation.ts trading.ts auction.ts
+  store/     gameStore.ts uiStore.ts queue.ts
+  scene/     Scene.tsx Board.tsx Tiles.tsx Tokens.tsx Dice.tsx Buildings.tsx CameraRig.tsx Backdrop.tsx Effects.tsx
+  ui/        Lobby.tsx Hud.tsx Leaderboard.tsx ActionBar.tsx Log.tsx modals/ (Property, Trade, Auction, Debt, Card, Hack, Settings, Win)
+  services/  audio.ts storage.ts textures.ts strings.ts
+  App.tsx main.tsx
+```
+
+## 12. Non-functional requirements and testing
+
+| ID | Requirement | Acceptance criteria |
+| --- | --- | --- |
+| NFR-01 (M) | Performance: 60 fps on a mid-range desktop GPU at 1080p with 8 players on the heaviest map (Map 3); 30 fps on integrated graphics with Low Graphics on. | FPS read from `?debug=1` over a 2-minute bot-only match. |
+| NFR-02 (M) | Load: interactive in under 5 s on broadband; JavaScript under 1.2 MB gzipped. | Build report and a cold-load measurement. |
+| NFR-03 (M) | Memory: no leaks across a 200-round game; textures and geometries are disposed on map change. | Heap growth under 10% between round 50 and round 200. |
+| NFR-04 (M) | Render budget: at most 300 draw calls and 400,000 triangles on every map. | renderer.info on all four maps. |
+| NFR-05 (M) | Reliability: 1,000 headless bot-only games per map finish with no exception or invariant violation. A stalemate guard ends any game after 100 rounds with no ownership change, ranking by net worth. | Simulation report is clean on all four maps. |
+| NFR-06 (M) | Compatibility: latest two versions of Chrome, Edge, Firefox and Safari on desktop; WebGL2 required, with a clear message when missing. | Smoke test on each browser. |
+| NFR-07 (M) | Responsiveness: input to visible feedback within 100 ms; a Hard bot decision computes in under 50 ms. | Measured in the debug overlay. |
+| NFR-08 (M) | Privacy: no network requests, analytics or personal data; player names stay in the browser. | Network tab is empty after load. |
+| NFR-09 (S) | Maintainability: strict TypeScript, no `any` in `engine/`, maps fully data-driven. A fifth map needs only a data file and an optional mechanics module. | A dummy map is added in under 100 lines. |
+
+### 12.1 Test plan
+
+- **Engine unit tests** (Vitest, optional inside AI Studio but required in the repo): every rent tier at levels 0–5, transport and utility rent, even build and even sell, supply limits, mortgage and unmortgage math, all jail exits, tax and pool, card effects, auction outcomes, trade atomicity, debt and bankruptcy transfers, RNG determinism, save and load round trip, `tileTransform` for all four maps.
+- **Map mechanics tests:** Startup Boom and Monsoon Tax timing and amounts, hack Freeze and Siphon with Skyscraper and Firewall defenses, crowd multiplier cap, Peak Season expiry.
+- **Bot tests:** reserve rules, auction caps, trade acceptance thresholds, no bankruptcy when liquidation suffices.
+- **Fuzz and simulation:** 10,000 random actions per map for invariants; 1,000 bot-only games per map.
+- **Manual visual checks:** each camera preset on each map, 8 tokens on one tile, dice result match, mortgaged and frozen tile visuals, Low Graphics and Reduced Motion modes.
+
+## 13. Milestones for AI Studio build
+
+Give AI Studio one milestone per prompt, and run its exit check before starting the next. Each prompt should name the milestone, paste its SRS rows, and say 'keep earlier milestones working'.
+
+1. **M1 Foundation.** Project skeleton, core types, seeded RNG, Map 1 data, engine core (roll, move, buy, rent, taxes, basic jail), static 3D board with canvas labels, simple token markers, minimal HUD. *Exit:* two humans play a full match loop on Map 1 with correct rent and cash.
+2. **M2 Full rules.** Houses and hotels with even building, mortgage, jail, cards, auctions, trade engine, debt flow, bankruptcy, win condition, house rules. *Exit:* engine tests pass and a headless 100-game simulation completes with no violations.
+3. **M3 Lobby and persistence.** Lobby (slots, map picker, house rules), autosave and resume, turn timer with expiry actions, pass-and-play banner. *Exit:* any 2–8 player setup starts, and Resume restores an identical state.
+4. **M4 Bots.** Easy, Medium and Hard profiles, valuation and reserve logic, auction bidding, trade evaluation and counters, debt liquidation, bot driver with delay. *Exit:* a bot-only match finishes and all FR-BOT criteria pass.
+5. **M5 3D polish and audio.** Eight tokens, hop animation, dice animation, building meshes, three camera presets, lighting and Map 1 backdrop, synthesized audio. *Exit:* FR-3D-01 to FR-3D-17 and FR-AUD-01 pass on Map 1.
+6. **M6 Maps 2–4.** Map data, mechanics modules, building styles, backdrops, map cards, HUD chips for events and hacks. *Exit:* each map's FR-MAP criteria pass and each plays a full match.
+7. **M7 Banking UI and accessibility.** Leaderboard, transaction log, manage-properties modal, debt panel, settings, keyboard control, Reduced Motion, High Contrast, Low Graphics. *Exit:* all FR-UI and FR-ACC criteria pass.
+8. **M8 QA and performance.** 1,000-game simulations per map, performance pass to NFR targets, bug fixes. *Exit:* every Must requirement is verified in the traceability table.
+
+## 14. Traceability matrix
+
+| Brief item | Requirement IDs | Milestone | Verification |
+| --- | --- | --- | --- |
+| 2–8 players, lobby setup | FR-LOB-01 to 05, 07 | M3 | Start validation tests, manual lobby run |
+| Human, bot and pass-and-play mix; no online | FR-LOB-01, 07, 08 | M3 | Handoff banner test, bot-only match |
+| Bots judge color sets, cash and fair trades | FR-BOT-01 to 07, FR-AUC-04 | M4 | Bot unit tests, 1,000 auction simulation |
+| Map 1 Global Metros (40 tiles) | 7.1–7.3, FR-MAP-01 | M1 | Rent table test |
+| Map 2 Indian Tech & Heritage (40 tiles, Startup Boom, Monsoon Tax) | 7.3, FR-MAP-02 to 06 | M6 | Seeded event tests |
+| Map 3 Neo-Tokyo (32 tiles, hack and sabotage, neon upgrades) | 7.6, FR-MAP-07 to 13 | M6 | Freeze and Siphon tests |
+| Map 4 Island Resort (36 tiles, crowd rent multipliers) | 7.7, FR-MAP-14 to 18 | M6 | Crowd cap and Peak Season tests |
+| Buy, decline with live auction | FR-RUL-03, FR-AUC-01 to 03 | M2 | Auction tests |
+| Mortgage, unmortgage, houses and hotels with even building | FR-RUL-07 to 09 | M2 | Rule tests, supply limits |
+| Player-to-player trading with bot counters | FR-TRD-01 to 06, FR-BOT-05, 06 | M2, M4 | Atomicity and bot threshold tests |
+| Lobby house rules | FR-LOB-06, 3.1 | M3 | One test per toggle |
+| Banking UI, leaderboard, history, debt resolution, feedback | FR-UI-03, 04, 07, 09, FR-DBT-01 to 04 | M2, M7 | Log reconciliation test |
+| Turn timer | FR-UI-08, 3.1 | M3 | Expiry case tests |
+| Procedural 3D board and camera presets | FR-3D-01 to 06, 15 to 17 | M5 | Draw-call check, camera screenshots |
+| Hopping tokens, dice animation, 3D buildings | FR-3D-07 to 14 | M5 | Dice face check, no-overlap test |
+| Zero external assets, synthesized audio | TC-02 to 05, FR-AUD-01 | M1–M5 | Empty network tab, import grep |
+| Browser-only persistence | FR-ARC-04, FR-LOB-10 | M3 | Reload and resume test |
+
+## 15. Condensed AI Studio build prompt
+
+Paste this as the first prompt, then follow it with one milestone prompt at a time (section 13) plus the SRS sections that milestone needs.
+
+```text
+You are a senior React + Three.js engineer. Build "KMITCoons", a 3D browser property-trading board game for 2-8 players (humans on one device plus AI bots: Easy, Medium, Hard). Four maps: Global Metros (40 tiles), Indian Tech & Heritage (40), Cyberpunk Neo-Tokyo (32), Island Resort Tycoon (36), each with unique mechanics.
+
+Stack: React 18, TypeScript (strict), Vite, Tailwind CSS, three, @react-three/fiber, @react-three/drei, zustand. No other runtime dependencies.
+
+Hard rules:
+1. Zero external assets. No .glb/.gltf, images, fonts, HDRIs or audio files. Build every mesh procedurally, draw all labels and dice pips with CanvasTexture, synthesize all sound with the Web Audio API.
+2. Do not use drei Text, Environment presets, useGLTF, useFont, or useTexture with URLs.
+3. Game rules live in a pure TypeScript engine (src/engine): applyAction(state, action) -> { state, events }. No React or three imports in engine/ or bots/. All randomness comes from one seeded PRNG stored in state; never call Math.random in the engine.
+4. The 3D scene, UI and audio only read state and events. Input and bot decisions are locked while the animation queue plays.
+5. Wrap localStorage in try/catch; the game must work without it. Keep every file under 300 lines, one component per file.
+6. Maps are data (MapDefinition) plus an optional mechanics module with modifyRent, onLand and onRoundEnd hooks.
+7. Defaults: bot decision delay 3 s, human turn timer 60 s, desktop-first layout, English-only strings through t(key).
+8. Implement ONLY the milestone I name below and keep earlier milestones working. Return complete files, not diffs, and list any assumption you made.
+
+The SRS sections for this milestone follow.
+```
+
+Milestone prompt template:
+
+```text
+Implement Milestone M<N>: <title>.
+Scope: <paste the SRS rows and sections for this milestone>.
+Exit check: <paste the exit line from section 13>.
+Do not start the next milestone.
+```
