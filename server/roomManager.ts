@@ -31,6 +31,7 @@ import {
   normaliseRoomCode,
 } from '../src/network/roomCode';
 import type {
+  ChatMessagePayload,
   ClientMessage,
   PublicRoomState,
   RoomMember,
@@ -69,7 +70,15 @@ interface InternalRoom {
   timerKind: 'turn' | 'auction' | null;
   lastAuctionSignature: string | null;
   lastTurnSignature: string | null;
+  chatHistory: ChatMessagePayload[];
+  chatTimestamps: Map<string, number[]>;
 }
+
+const MAX_CHAT_HISTORY = 100;
+const CHAT_MAX_LEN = 200;
+const CHAT_RATE_LIMIT_COUNT = 5;
+const CHAT_RATE_LIMIT_WINDOW_MS = 5000;
+const ALLOWED_REACTION_EMOJIS = new Set(['🎉', '🔥', '😂', '😱', '💸', '🏆']);
 
 const BOT_DELAY_MS: Record<BotSpeed, number> = {
   normal: 1100,
@@ -163,6 +172,15 @@ export class RoomManager {
       case 'RETURN_TO_LOBBY':
         this.returnToLobby(sinkId);
         return;
+      case 'chat:send':
+        this.handleChatSend(sinkId, msg.payload?.text);
+        return;
+      case 'chat:typing':
+        this.handleChatTyping(sinkId, Boolean(msg.payload?.typing));
+        return;
+      case 'chat:react':
+        this.handleChatReact(sinkId, msg.payload?.emoji);
+        return;
     }
   }
 
@@ -251,6 +269,8 @@ export class RoomManager {
       timerKind: null,
       lastAuctionSignature: null,
       lastTurnSignature: null,
+      chatHistory: [],
+      chatTimestamps: new Map(),
     };
 
     this.rooms.set(code, room);
@@ -327,6 +347,10 @@ export class RoomManager {
             reconnectToken: existing.reconnectToken,
             gameState: room.gameState,
           },
+        });
+        this.sendToSink(sinkId, {
+          type: 'chat:history',
+          payload: { messages: room.chatHistory },
         });
         this.broadcastRoomState(room);
         if (room.gameState) {
@@ -405,7 +429,12 @@ export class RoomManager {
         gameState: null,
       },
     });
+    this.sendToSink(sinkId, {
+      type: 'chat:history',
+      payload: { messages: room.chatHistory },
+    });
     this.broadcastRoomState(room);
+    this.pushSystemChat(room, `${uniqueName} joined the room.`);
   }
 
   private leaveRoom(sinkId: string): void {
@@ -436,6 +465,7 @@ export class RoomManager {
       this.ensureHostOrCleanup(room);
       if (this.rooms.has(room.code)) {
         this.broadcastRoomState(room);
+        this.pushSystemChat(room, `${member.name} left the room.`);
       }
       return;
     }
@@ -828,6 +858,7 @@ export class RoomManager {
     }
 
     this.broadcastGameState(room, events);
+    this.pushSystemChat(room, `${member.name} left the game.`);
   }
 
   private applyAndBroadcast(room: InternalRoom, action: Action, sourceSinkId?: string): void {
@@ -981,14 +1012,17 @@ export class RoomManager {
         if (turnSig !== room.lastTurnSignature) {
           room.lastTurnSignature = turnSig;
           if (room.turnTimer) clearTimeout(room.turnTimer);
-          room.deadlineMs = Date.now() + limitSec * 1000;
+          // Grant extra animation budget after a roll so dice tumble + token walk never eat turn time
+          const animBudgetMs = state.turn.rolledThisTurn ? 1800 : 0;
+          const totalMs = limitSec * 1000 + animBudgetMs;
+          room.deadlineMs = Date.now() + totalMs;
           room.timerKind = 'turn';
           room.turnTimer = setTimeout(() => {
             room.turnTimer = null;
             if (room.gameState && room.gameState.turn.phase !== 'GAME_OVER' && room.gameState.turn.phase !== 'AUCTION') {
               this.applyAndBroadcast(room, { type: 'TIMEOUT' });
             }
-          }, limitSec * 1000);
+          }, totalMs);
           room.turnTimer.unref?.();
         }
       } else {
@@ -1081,6 +1115,134 @@ export class RoomManager {
     };
     for (const m of room.members) {
       if (m.sinkId) this.sendToSink(m.sinkId, msg);
+    }
+    for (const ev of events) {
+      if (ev.type === 'PlayerBankrupt') {
+        const p = getPlayer(room.gameState, ev.playerId);
+        if (p) this.pushSystemChat(room, `${p.name} went bankrupt!`);
+      } else if (ev.type === 'TradeCompleted') {
+        const pFrom = getPlayer(room.gameState, ev.from);
+        const pTo = getPlayer(room.gameState, ev.to);
+        if (pFrom && pTo) {
+          this.pushSystemChat(room, `${pFrom.name} & ${pTo.name} completed a trade.`);
+        }
+      }
+    }
+  }
+
+  // ── Room Chat & Reactions ───────────────────────────────────────────────────
+
+  private isChatRateLimited(room: InternalRoom, memberId: string, now: number): boolean {
+    const prev = room.chatTimestamps.get(memberId) ?? [];
+    const recent = prev.filter((ts) => now - ts < CHAT_RATE_LIMIT_WINDOW_MS);
+    if (recent.length >= CHAT_RATE_LIMIT_COUNT) {
+      room.chatTimestamps.set(memberId, recent);
+      return true;
+    }
+    recent.push(now);
+    room.chatTimestamps.set(memberId, recent);
+    return false;
+  }
+
+  private pushSystemChat(room: InternalRoom, text: string): void {
+    const msg: ChatMessagePayload = {
+      id: `chat_${this.seq++}`,
+      playerId: 'SYSTEM',
+      name: 'System',
+      text: text.slice(0, CHAT_MAX_LEN),
+      ts: Date.now(),
+      kind: 'system',
+    };
+    room.chatHistory.push(msg);
+    if (room.chatHistory.length > MAX_CHAT_HISTORY) {
+      room.chatHistory.splice(0, room.chatHistory.length - MAX_CHAT_HISTORY);
+    }
+    const out: ServerMessage = { type: 'chat:message', payload: msg };
+    for (const m of room.members) {
+      if (m.sinkId) this.sendToSink(m.sinkId, out);
+    }
+  }
+
+  private handleChatSend(sinkId: string, rawText: unknown): void {
+    const ctx = this.getContext(sinkId);
+    if (!ctx) return;
+    const { room, member } = ctx;
+    if (member.leftGame) return;
+
+    if (typeof rawText !== 'string') return;
+    // Strip ASCII control characters, collapse unsafe chars, trim, cap at 200
+    // eslint-disable-next-line no-control-regex
+    const cleaned = rawText.replace(/[\x00-\x1F\x7F]/g, '').trim().slice(0, CHAT_MAX_LEN);
+    if (!cleaned) return;
+
+    const now = Date.now();
+    if (this.isChatRateLimited(room, member.id, now)) {
+      this.sendToSink(sinkId, {
+        type: 'chat:rate_limited',
+        payload: { message: 'Slow down! Max 5 messages every 5 seconds.' },
+      });
+      return;
+    }
+
+    const msg: ChatMessagePayload = {
+      id: `chat_${this.seq++}`,
+      playerId: member.slotId,
+      name: member.name,
+      color: member.color,
+      text: cleaned,
+      ts: now,
+      kind: 'user',
+    };
+    room.chatHistory.push(msg);
+    if (room.chatHistory.length > MAX_CHAT_HISTORY) {
+      room.chatHistory.splice(0, room.chatHistory.length - MAX_CHAT_HISTORY);
+    }
+
+    const out: ServerMessage = { type: 'chat:message', payload: msg };
+    for (const m of room.members) {
+      if (m.sinkId) this.sendToSink(m.sinkId, out);
+    }
+  }
+
+  private handleChatTyping(sinkId: string, typing: boolean): void {
+    const ctx = this.getContext(sinkId);
+    if (!ctx) return;
+    const { room, member } = ctx;
+    if (member.leftGame) return;
+
+    const out: ServerMessage = {
+      type: 'chat:typing',
+      payload: { playerId: member.slotId, name: member.name, typing },
+    };
+    for (const m of room.members) {
+      if (m.sinkId && m.id !== member.id) {
+        this.sendToSink(m.sinkId, out);
+      }
+    }
+  }
+
+  private handleChatReact(sinkId: string, rawEmoji: unknown): void {
+    const ctx = this.getContext(sinkId);
+    if (!ctx) return;
+    const { room, member } = ctx;
+    if (member.leftGame || typeof rawEmoji !== 'string') return;
+    if (!ALLOWED_REACTION_EMOJIS.has(rawEmoji)) return;
+
+    const now = Date.now();
+    if (this.isChatRateLimited(room, member.id, now)) return;
+
+    const out: ServerMessage = {
+      type: 'chat:reaction',
+      payload: {
+        id: `react_${this.seq++}`,
+        playerId: member.slotId,
+        name: member.name,
+        emoji: rawEmoji,
+        ts: now,
+      },
+    };
+    for (const m of room.members) {
+      if (m.sinkId) this.sendToSink(m.sinkId, out);
     }
   }
 

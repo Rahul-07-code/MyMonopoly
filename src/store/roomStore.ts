@@ -13,7 +13,13 @@ import {
   normaliseRoomCode,
   pushRoomCodeToUrl,
 } from '../network/roomCode';
-import type { LocalSession, PublicRoomState, ServerMessage } from '../network/types';
+import type {
+  ChatMessagePayload,
+  ChatReactionPayload,
+  LocalSession,
+  PublicRoomState,
+  ServerMessage,
+} from '../network/types';
 import { fetchServerHealth, wsClient, type WsStatus } from '../network/wsClient';
 import { useGameStore } from './gameStore';
 import { useUiStore } from './uiStore';
@@ -59,10 +65,17 @@ interface RoomStore {
   copiedCode: boolean;
   copiedLink: boolean;
   initialized: boolean;
+  chatMessages: ChatMessagePayload[];
+  chatNotice: string | null;
+  typingPlayers: Record<string, string>;
+  activeReactions: ChatReactionPayload[];
 
   initSocket: () => void;
   refreshHealth: () => Promise<void>;
   clearError: () => void;
+  sendChatMessage: (text: string) => void;
+  sendChatTyping: (typing: boolean) => void;
+  sendReaction: (emoji: string) => void;
 
   createRoom: (opts: {
     roomName?: string;
@@ -105,21 +118,27 @@ interface RoomStore {
   copyInviteLink: () => void;
 }
 
+let chatNoticeTimer: number | null = null;
+const typingTimers = new Map<string, number>();
+
 export const useRoomStore = create<RoomStore>((set, get) => {
   const handleServerMessage = (msg: ServerMessage) => {
     switch (msg.type) {
       case 'ROOM_JOINED': {
         const { room, memberId, slotId, reconnectToken, gameState } = msg.payload;
+        const prevRoomCode = get().room?.code;
         saveSession({ roomCode: room.code, memberId, slotId, reconnectToken });
         pushRoomCodeToUrl(room.code);
-        set({
+        set((s) => ({
           room,
           memberId,
           slotId,
           reconnectToken,
           joining: false,
           error: null,
-        });
+          chatMessages: prevRoomCode && prevRoomCode !== room.code ? [] : s.chatMessages,
+          typingPlayers: {},
+        }));
         if (gameState) {
           useGameStore.getState().ingestServerState(gameState, []);
         } else {
@@ -159,6 +178,7 @@ export const useRoomStore = create<RoomStore>((set, get) => {
       case 'ERROR': {
         const { code, message } = msg.payload;
         set({ joining: false, error: message });
+        useGameStore.getState().clearPendingRoll();
         if (code === 'ROOM_NOT_FOUND' || code === 'MATCH_STARTED' || code === 'ROOM_FULL') {
           clearSavedSession();
         }
@@ -184,9 +204,80 @@ export const useRoomStore = create<RoomStore>((set, get) => {
           error: msg.payload.reason,
           serverDeadlineMs: null,
           serverTimerKind: null,
+          chatMessages: [],
+          chatNotice: null,
+          typingPlayers: {},
+          activeReactions: [],
         });
         useGameStore.getState().returnToLobby();
         useUiStore.getState().pushToast('Removed', msg.payload.reason, 'warning');
+        return;
+      }
+
+      case 'chat:history': {
+        set({ chatMessages: msg.payload.messages.slice(-100) });
+        return;
+      }
+
+      case 'chat:message': {
+        const incoming = msg.payload;
+        set((s) => {
+          if (s.chatMessages.some((m) => m.id === incoming.id)) return s;
+          return { chatMessages: [...s.chatMessages, incoming].slice(-100) };
+        });
+        return;
+      }
+
+      case 'chat:rate_limited': {
+        if (chatNoticeTimer !== null) window.clearTimeout(chatNoticeTimer);
+        set({ chatNotice: msg.payload.message });
+        chatNoticeTimer = window.setTimeout(() => {
+          chatNoticeTimer = null;
+          set({ chatNotice: null });
+        }, 3200);
+        return;
+      }
+
+      case 'chat:typing': {
+        const { playerId, name, typing } = msg.payload;
+        const prevTimer = typingTimers.get(playerId);
+        if (prevTimer !== undefined) {
+          window.clearTimeout(prevTimer);
+          typingTimers.delete(playerId);
+        }
+        if (!typing) {
+          set((s) => {
+            const next = { ...s.typingPlayers };
+            delete next[playerId];
+            return { typingPlayers: next };
+          });
+          return;
+        }
+        set((s) => ({
+          typingPlayers: { ...s.typingPlayers, [playerId]: name },
+        }));
+        const tid = window.setTimeout(() => {
+          typingTimers.delete(playerId);
+          set((s) => {
+            const next = { ...s.typingPlayers };
+            delete next[playerId];
+            return { typingPlayers: next };
+          });
+        }, 3000);
+        typingTimers.set(playerId, tid);
+        return;
+      }
+
+      case 'chat:reaction': {
+        const r = msg.payload;
+        set((s) => ({
+          activeReactions: [...s.activeReactions.slice(-12), r],
+        }));
+        window.setTimeout(() => {
+          set((s) => ({
+            activeReactions: s.activeReactions.filter((item) => item.id !== r.id),
+          }));
+        }, 2000);
         return;
       }
 
@@ -209,6 +300,10 @@ export const useRoomStore = create<RoomStore>((set, get) => {
     copiedCode: false,
     copiedLink: false,
     initialized: false,
+    chatMessages: [],
+    chatNotice: null,
+    typingPlayers: {},
+    activeReactions: [],
 
     initSocket: () => {
       if (get().initialized) return;
@@ -244,6 +339,20 @@ export const useRoomStore = create<RoomStore>((set, get) => {
     },
 
     clearError: () => set({ error: null }),
+
+    sendChatMessage: (text: string) => {
+      wsClient.send({ type: 'chat:send', payload: { text } });
+    },
+
+    sendChatTyping: (typing: boolean) => {
+      if (!get().room) return;
+      wsClient.send({ type: 'chat:typing', payload: { typing } });
+    },
+
+    sendReaction: (emoji: string) => {
+      if (!get().room) return;
+      wsClient.send({ type: 'chat:react', payload: { emoji } });
+    },
 
     createRoom: (opts) => {
       get().initSocket();
@@ -296,6 +405,10 @@ export const useRoomStore = create<RoomStore>((set, get) => {
         error: null,
         serverDeadlineMs: null,
         serverTimerKind: null,
+        chatMessages: [],
+        chatNotice: null,
+        typingPlayers: {},
+        activeReactions: [],
       });
       useGameStore.getState().returnToLobby();
     },
@@ -319,6 +432,10 @@ export const useRoomStore = create<RoomStore>((set, get) => {
         error: null,
         serverDeadlineMs: null,
         serverTimerKind: null,
+        chatMessages: [],
+        chatNotice: null,
+        typingPlayers: {},
+        activeReactions: [],
       });
       useGameStore.getState().returnToLobby();
     },

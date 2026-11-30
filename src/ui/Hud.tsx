@@ -8,6 +8,7 @@ import {
   HelpCircle,
   Home,
   LogOut,
+  MessageCircle,
   PanelRightOpen,
   Settings,
   ShieldAlert,
@@ -56,6 +57,7 @@ export function Hud({ secondsLeft, totalSeconds, debugMode }: HudProps) {
   const ariaAnnouncement = useUiStore((s) => s.ariaAnnouncement);
 
   const [mobilePanelOpen, setMobilePanelOpen] = useState(false);
+  const [mobileChatOpen, setMobileChatOpen] = useState(false);
 
   if (!gameState) return null;
   const map = getMapById(gameState.map);
@@ -293,6 +295,16 @@ export function Hud({ secondsLeft, totalSeconds, debugMode }: HudProps) {
 
           <button
             type="button"
+            onClick={() => setMobileChatOpen((v) => !v)}
+            className="flex lg:hidden items-center gap-1 rounded-xl border border-stone-200 bg-white px-2.5 py-1 text-xs font-semibold text-stone-700 hover:bg-stone-50"
+            aria-label="Toggle mobile chat"
+          >
+            <MessageCircle className="h-3.5 w-3.5" />
+            <span>Chat</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setMobilePanelOpen((v) => !v)}
             className="flex lg:hidden items-center gap-1 rounded-xl border border-stone-200 bg-white px-2.5 py-1 text-xs font-semibold text-stone-700 hover:bg-stone-50"
           >
@@ -407,6 +419,15 @@ export function Hud({ secondsLeft, totalSeconds, debugMode }: HudProps) {
               <div className="flex-1 min-h-0">
                 <RightPanel />
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* Mobile Non-Blocking Chat Drawer */}
+        {mobileChatOpen && (
+          <div className="fixed inset-x-0 bottom-0 z-30 mx-auto max-w-md p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:hidden">
+            <div className="rounded-2xl bg-white/95 shadow-2xl backdrop-blur-xs">
+              <GameChat defaultOpen onCloseExternal={() => setMobileChatOpen(false)} />
             </div>
           </div>
         )}

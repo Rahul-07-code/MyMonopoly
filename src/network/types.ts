@@ -45,6 +45,24 @@ export interface LocalSession {
   reconnectToken: string;
 }
 
+export interface ChatMessagePayload {
+  id: string;
+  playerId: string;
+  name: string;
+  color?: string;
+  text: string;
+  ts: number;
+  kind?: 'user' | 'system';
+}
+
+export interface ChatReactionPayload {
+  id: string;
+  playerId: string;
+  name: string;
+  emoji: string;
+  ts: number;
+}
+
 export type ClientMessage =
   | {
       type: 'CREATE_ROOM';
@@ -99,6 +117,9 @@ export type ClientMessage =
   | { type: 'player:leave_game'; payload: Record<string, never> }
   | { type: 'PLAY_AGAIN'; payload: Record<string, never> }
   | { type: 'RETURN_TO_LOBBY'; payload: Record<string, never> }
+  | { type: 'chat:send'; payload: { text: string } }
+  | { type: 'chat:typing'; payload: { typing: boolean } }
+  | { type: 'chat:react'; payload: { emoji: string } }
   | { type: 'PING'; payload: { ts: number } };
 
 export type ServerMessage =
@@ -130,6 +151,11 @@ export type ServerMessage =
         kind: 'turn' | 'auction' | null;
       };
     }
+  | { type: 'chat:message'; payload: ChatMessagePayload }
+  | { type: 'chat:history'; payload: { messages: ChatMessagePayload[] } }
+  | { type: 'chat:typing'; payload: { playerId: string; name: string; typing: boolean } }
+  | { type: 'chat:reaction'; payload: ChatReactionPayload }
+  | { type: 'chat:rate_limited'; payload: { message: string } }
   | { type: 'ERROR'; payload: { code: string; message: string } }
   | { type: 'LEFT_GAME'; payload: { roomCode: string } }
   | { type: 'KICKED'; payload: { reason: string } }

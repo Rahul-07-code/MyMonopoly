@@ -209,8 +209,7 @@ Runs the full test suite (36 tests):
 1. **In-memory state only** – All game rooms live in Node.js RAM. A server restart (or Render redeploy) clears all active rooms. Players must start a new room after a restart.
 2. **Single instance required** – Horizontal scaling (multiple server replicas) is not supported without a shared state store (Redis etc.). Render must run exactly 1 instance.
 3. **Render Free tier sleeps** – After 15 minutes of inactivity the Free tier spins down, losing all rooms. Upgrade to Starter ($7/mo) to stay awake, or warn players to expect a cold-start delay.
-4. **Chat is local-session only** – In-game chat messages are stored in browser memory and are not synced across players or persisted.
-5. **No authentication** – Player identity is based on the WebSocket reconnect token stored in `sessionStorage`. It is not tied to any account system.
+4. **No authentication** – Player identity is based on the WebSocket reconnect token stored in `localStorage`. It is not tied to any account system.
 
 ---
 
