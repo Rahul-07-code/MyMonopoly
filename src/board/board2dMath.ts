@@ -2,6 +2,59 @@ import type { BoardLayoutConfig, MapDefinition } from '../engine/types';
 
 export type BoardSide = 0 | 1 | 2 | 3; // 0=bottom, 1=left, 2=top, 3=right
 
+export interface MovementPathResult {
+  path: number[];
+  passedStart: boolean;
+}
+
+/**
+ * Pure helper computing the exact tile-index sequence for a token move on a
+ * wrap-around board, handling forward walks (39 -> 0), backward walks,
+ * direct teleports (Go To Jail / jumps), and full-lap moves.
+ */
+export function buildMovementPath(
+  from: number,
+  to: number,
+  tileCount: number,
+  options: { backward?: boolean; teleport?: boolean; collectSalary?: boolean } = {}
+): MovementPathResult {
+  const start = ((from % tileCount) + tileCount) % tileCount;
+  const target = ((to % tileCount) + tileCount) % tileCount;
+  const path: number[] = [];
+  let passedStart = false;
+
+  if (options.teleport) {
+    path.push(target);
+    return { path, passedStart: false };
+  }
+
+  if (options.backward) {
+    let cur = start;
+    while (cur !== target) {
+      cur = (cur - 1 + tileCount) % tileCount;
+      path.push(cur);
+    }
+    return { path: path.length > 0 ? path : [target], passedStart: false };
+  }
+
+  let cur = start;
+  if (cur === target && options.collectSalary) {
+    for (let i = 0; i < tileCount; i++) {
+      cur = (cur + 1) % tileCount;
+      path.push(cur);
+      if (cur === 0) passedStart = true;
+    }
+  } else {
+    while (cur !== target) {
+      cur = (cur + 1) % tileCount;
+      path.push(cur);
+      if (cur === 0) passedStart = true;
+    }
+  }
+
+  return { path: path.length > 0 ? path : [target], passedStart };
+}
+
 export interface GridTilePlacement {
   index: number;
   row: number; // 1-indexed CSS Grid row
@@ -141,16 +194,21 @@ export function getTokenPercentPosition(
     else dx += midBias;
 
     if (totalOnTile > 1) {
-      const spreadX = [-0.24, 0.24, -0.24, 0.24, 0, -0.24, 0.24, 0];
-      const spreadY = [-0.18, -0.18, 0.18, 0.18, 0, -0.32, -0.32, 0.32];
-      const ox = spreadX[slotIndex % 8];
-      const oy = spreadY[slotIndex % 8];
+      // Clean non-overlapping 2-row micro-grid scaling up to 8 players inside tile bounds
+      const cols = totalOnTile <= 2 ? 2 : totalOnTile <= 4 ? 2 : 4;
+      const rows = totalOnTile <= 2 ? 1 : 2;
+      const col = slotIndex % cols;
+      const row = Math.floor(slotIndex / cols);
+      const stepX = cols === 4 ? 0.21 : 0.34;
+      const stepY = rows === 2 ? 0.30 : 0;
+      const ox = (col - (cols - 1) / 2) * stepX;
+      const oy = (row - (rows - 1) / 2) * stepY;
       if (side === 0 || side === 2) {
-        dx += ox * 0.85;
-        dy += oy * 1.05;
+        dx += ox;
+        dy += oy;
       } else {
-        dx += oy * 1.05;
-        dy += ox * 0.85;
+        dx += oy;
+        dy += ox;
       }
     }
   }

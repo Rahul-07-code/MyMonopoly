@@ -3,6 +3,7 @@ import { Dices, Gift, HelpCircle, Sparkles } from 'lucide-react';
 import { getMapById } from '../data/maps';
 import { getGroupById, getPlayer, isTileFrozen } from '../engine/selectors';
 import { getMapTheme, preloadMapThemeAssets } from '../mapThemes';
+import { audioEngine } from '../services/audio';
 import { useGameStore } from '../store/gameStore';
 import { useRoomStore } from '../store/roomStore';
 import { useUiStore } from '../store/uiStore';
@@ -11,24 +12,86 @@ import { Dice2D } from './Dice2D';
 import { TokenIcon } from './TokenIcon';
 import { getTileGridPlacement, getTokenPercentPosition } from './board2dMath';
 
+let pFadeSeq = 1;
+
 export function Board2D() {
   const gameState = useGameStore((s) => s.gameState);
   const diceAnim = useGameStore((s) => s.diceAnim);
   const moveAnim = useGameStore((s) => s.moveAnim);
   const animating = useGameStore((s) => s.animating);
+  const pendingRollTurn = useGameStore((s) => s.pendingRollTurn);
+  const recentRolls = useGameStore((s) => s.recentRolls);
+  const confettiBurstId = useGameStore((s) => s.confettiBurstId);
   const dispatch = useGameStore((s) => s.dispatch);
+  const skipAnimations = useGameStore((s) => s.skipAnimations);
   const room = useRoomStore((s) => s.room);
   const slotId = useRoomStore((s) => s.slotId);
+  const activeReactions = useRoomStore((s) => s.activeReactions);
   const setSelectedTile = useUiStore((s) => s.setSelectedTile);
   const setHoveredTile = useUiStore((s) => s.setHoveredTile);
   const reducedMotion = useUiStore((s) => s.settings.reducedMotion);
 
   const [animStepIdx, setAnimStepIdx] = useState<number>(0);
+  const [isResizing, setIsResizing] = useState<boolean>(false);
+  const [fadingIds, setFadingIds] = useState<Record<string, number>>({});
   const rollClickLockRef = useRef<boolean>(false);
+  const lastHopRef = useRef<{ animId: number; step: number }>({ animId: -1, step: -1 });
+  const prevBankruptRef = useRef<Record<string, boolean>>({});
 
   useEffect(() => {
     rollClickLockRef.current = false;
   }, [gameState?.turn.turnNumber, gameState?.turn.phase, gameState?.turn.doubles]);
+
+  // Snap animations cleanly if tab goes hidden or returns stale, and suppress CSS lag on window resize
+  useEffect(() => {
+    let resizeTimer: number | null = null;
+    const onResize = () => {
+      setIsResizing(true);
+      if (resizeTimer !== null) window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => setIsResizing(false), 140);
+    };
+    const onVisibility = () => {
+      if (document.hidden && (useGameStore.getState().diceAnim || useGameStore.getState().moveAnim)) {
+        skipAnimations();
+      }
+    };
+    window.addEventListener('resize', onResize);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (resizeTimer !== null) window.clearTimeout(resizeTimer);
+    };
+  }, [skipAnimations]);
+
+  // Short fade-out tracking when a player goes bankrupt or leaves
+  useEffect(() => {
+    if (!gameState) return;
+    const newlyGone: string[] = [];
+    const nextMap: Record<string, boolean> = {};
+    for (const p of gameState.players) {
+      nextMap[p.id] = p.bankrupt;
+      if (p.bankrupt && prevBankruptRef.current[p.id] === false) {
+        newlyGone.push(p.id);
+      }
+    }
+    prevBankruptRef.current = nextMap;
+    if (newlyGone.length === 0) return;
+
+    setFadingIds((prev) => {
+      const updated = { ...prev };
+      for (const id of newlyGone) updated[id] = pFadeSeq++;
+      return updated;
+    });
+    const timer = window.setTimeout(() => {
+      setFadingIds((prev) => {
+        const updated = { ...prev };
+        for (const id of newlyGone) delete updated[id];
+        return updated;
+      });
+    }, 420);
+    return () => window.clearTimeout(timer);
+  }, [gameState?.players]);
 
   useEffect(() => {
     if (!moveAnim) {
@@ -49,6 +112,13 @@ export function Board2D() {
         Math.floor(elapsed / Math.max(30, moveAnim.stepDurationMs))
       );
       setAnimStepIdx(idx);
+      if (
+        !moveAnim.teleport &&
+        (lastHopRef.current.animId !== moveAnim.id || lastHopRef.current.step !== idx)
+      ) {
+        lastHopRef.current = { animId: moveAnim.id, step: idx };
+        audioEngine.play('hop', idx);
+      }
       if (idx < moveAnim.path.length - 1) {
         rafId = window.requestAnimationFrame(tick);
       }
@@ -84,13 +154,13 @@ export function Board2D() {
       ? moveAnim.path[Math.min(animStepIdx, moveAnim.path.length - 1)]
       : activePlayer?.position;
 
-  const activePlayers = gameState.players.filter((p) => !p.bankrupt);
-  const renderedPositions = activePlayers.map((p) => {
+  const visiblePlayers = gameState.players.filter((p) => !p.bankrupt || Boolean(fadingIds[p.id]));
+  const renderedPositions = visiblePlayers.map((p) => {
     const pos =
       moveAnim && moveAnim.playerId === p.id
         ? moveAnim.path[Math.min(animStepIdx, moveAnim.path.length - 1)]
         : p.position;
-    return { player: p, pos };
+    return { player: p, pos, fading: p.bankrupt };
   });
 
   const occupantBuckets = new Map<string, string[]>();
@@ -201,6 +271,18 @@ export function Board2D() {
           )}
 
           {/* Top Center: Map Emblem + Pool */}
+          {confettiBurstId > 0 && !reducedMotion && (
+            <div
+              key={confettiBurstId}
+              data-testid="confetti-burst"
+              className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center gap-2 text-base animate-bounce opacity-90"
+              aria-hidden="true"
+            >
+              <span>🎊</span>
+              <span>✨</span>
+              <span>🎉</span>
+            </div>
+          )}
           <div className="relative z-10 flex flex-col items-center gap-1.5">
             <div className="inline-flex items-center gap-1.5 rounded-full border border-stone-300/80 bg-white/95 px-3 py-1 text-[10px] sm:text-xs font-bold uppercase tracking-wider text-stone-800 shadow-2xs">
               <span>{map.name}</span>
@@ -237,7 +319,27 @@ export function Board2D() {
               </div>
             )}
 
-            <Dice2D dice={displayedDice} rolling={Boolean(diceAnim)} />
+            <Dice2D
+              dice={displayedDice}
+              rolling={Boolean(diceAnim)}
+              rollId={diceAnim?.id ?? 0}
+              durationMs={diceAnim?.durationMs ?? 960}
+              doublesCount={gameState.turn.doubles}
+              reducedMotion={reducedMotion}
+            />
+
+            {activePlayer && (recentRolls[activePlayer.id]?.length ?? 0) > 0 && (
+              <div
+                data-testid="dice-history-chip"
+                className="inline-flex items-center gap-1 rounded-full border border-stone-200/80 bg-white/85 px-2.5 py-0.5 text-[10px] font-semibold text-stone-500 tabular-nums"
+                title={`Last rolls for ${activePlayer.name}`}
+              >
+                <span>Recent:</span>
+                <span className="font-bold text-stone-800">
+                  {recentRolls[activePlayer.id].join(' · ')}
+                </span>
+              </div>
+            )}
 
             {(() => {
               const isOnline = Boolean(room);
@@ -248,7 +350,9 @@ export function Board2D() {
                   !activePlayer.takenOverByBot &&
                   isMySeatTurn
               );
-              const canRoll = isHumanControlled && !animating && gameState.turn.phase === 'AWAIT_ROLL';
+              const rollPending = isOnline && pendingRollTurn === gameState.turn.turnNumber;
+              const canRoll =
+                isHumanControlled && !animating && !rollPending && gameState.turn.phase === 'AWAIT_ROLL';
 
               if (gameState.turn.phase === 'AWAIT_ROLL') {
                 if (!isMySeatTurn && activePlayer) {
@@ -279,7 +383,7 @@ export function Board2D() {
                     }`}
                   >
                     <Dices className="h-4 w-4 text-emerald-400" />
-                    <span>{diceAnim ? 'Rolling…' : 'Roll Dice'}</span>
+                    <span>{diceAnim || rollPending ? 'Rolling…' : 'Roll Dice'}</span>
                   </button>
                 );
               }
@@ -308,7 +412,7 @@ export function Board2D() {
         className="pointer-events-none absolute"
         style={{ inset: `${layoutConfig.boardPaddingPx}px` }}
       >
-        {renderedPositions.map(({ player, pos }) => {
+        {renderedPositions.map(({ player, pos, fading }) => {
           const isJailTile = map.tiles[pos]?.kind === 'jail';
           const bucketKey = isJailTile ? `${pos}:${player.jail.in ? 'in' : 'vis'}` : `${pos}`;
           const bucket = occupantBuckets.get(bucketKey) ?? [player.id];
@@ -325,25 +429,57 @@ export function Board2D() {
 
           const isTurn = gameState.turn.player === player.id;
           const isMoving = moveAnim?.playerId === player.id;
+          const isTeleporting = Boolean(isMoving && moveAnim?.teleport);
+          const passedGoCue = Boolean(isMoving && moveAnim?.passedStart && pos === 0);
 
           return (
             <div
               key={player.id}
               data-testid={`token-${player.id}`}
+              data-position={pos}
               title={`${player.name} (${map.currency}${player.cash})`}
               style={{
                 left: `${leftPct}%`,
                 top: `${topPct}%`,
-                transitionProperty: reducedMotion ? 'none' : 'left, top, transform',
-                transitionDuration: isMoving
-                  ? `${Math.max(80, moveAnim.stepDurationMs)}ms`
-                  : '240ms',
+                transitionProperty: reducedMotion || isResizing ? 'none' : 'left, top, transform, opacity',
+                transitionDuration:
+                  reducedMotion || isResizing
+                    ? '0ms'
+                    : isTeleporting
+                      ? '300ms'
+                      : isMoving
+                        ? `${Math.max(45, moveAnim!.stepDurationMs - 15)}ms`
+                        : '220ms',
                 transitionTimingFunction: 'cubic-bezier(0.22, 1, 0.36, 1)',
               }}
               className={`absolute -translate-x-1/2 -translate-y-1/2 ${
-                isTurn ? 'z-20 scale-110' : 'z-10'
+                fading
+                  ? 'z-0 scale-50 opacity-0'
+                  : isTeleporting
+                    ? 'z-30 scale-125 -translate-y-2'
+                    : isTurn
+                      ? 'z-20 scale-110'
+                      : 'z-10'
               }`}
             >
+              {passedGoCue && (
+                <span className="pointer-events-none absolute -top-5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-emerald-600 px-1.5 py-0.5 text-[9px] font-black text-white shadow-sm">
+                  +{map.currency}{gameState.config.houseRules.salary}
+                </span>
+              )}
+              {!reducedMotion &&
+                activeReactions
+                  .filter((r) => r.playerId === player.id)
+                  .slice(-1)
+                  .map((r) => (
+                    <span
+                      key={r.id}
+                      data-testid="token-reaction"
+                      className="pointer-events-none absolute -top-6 left-1/2 -translate-x-1/2 animate-bounce text-base drop-shadow-sm"
+                    >
+                      {r.emoji}
+                    </span>
+                  ))}
               <div
                 className={`relative flex h-[2.8cqw] w-[2.8cqw] min-h-[18px] min-w-[18px] max-h-[26px] max-w-[26px] items-center justify-center rounded-full border-2 border-white text-white shadow-md ${
                   isTurn ? 'ring-2 ring-amber-400 ring-offset-1 ring-offset-white/70' : ''

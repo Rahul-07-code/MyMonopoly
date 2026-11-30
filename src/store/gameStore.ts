@@ -24,6 +24,7 @@ export interface MoveAnimState {
   to: number;
   path: number[];
   teleport: boolean;
+  passedStart: boolean;
   startedAt: number;
   stepDurationMs: number;
 }
@@ -75,11 +76,15 @@ interface GameStore {
   activeChaos: ChaosBannerState | null;
   activeIplEvent: IplBannerState | null;
   coinBursts: CoinBurstState[];
+  recentRolls: Record<string, number[]>;
+  confettiBurstId: number;
   lastError: string | null;
   engineCrashed: boolean;
   hasSavedMatch: boolean;
+  pendingRollTurn: number | null;
 
   checkSavedMatch: () => void;
+  clearPendingRoll: () => void;
   startMatch: (config: MatchConfig, fromUserGesture?: boolean) => void;
   resumeMatch: (fromUserGesture?: boolean) => boolean;
   ingestServerState: (nextState: GameState, events: GameEvent[]) => void;
@@ -144,8 +149,9 @@ export const useGameStore = create<GameStore>((set, get) => {
         audioEngine.play('dice');
         const p = getPlayer(gameState, next.playerId);
         ui.announce(`${p?.name ?? 'Player'} rolled ${next.dice[0]} and ${next.dice[1]}${next.isDoubles ? ', doubles!' : '.'}`);
-        const durationMs = reduced ? 200 : 720;
-        set({
+        const durationMs = reduced ? 220 : 960;
+        const rollSum = next.dice[0] + next.dice[1];
+        set((s) => ({
           diceAnim: {
             id: animSeq++,
             playerId: next.playerId,
@@ -153,7 +159,11 @@ export const useGameStore = create<GameStore>((set, get) => {
             startedAt: performance.now(),
             durationMs,
           },
-        });
+          recentRolls: {
+            ...s.recentRolls,
+            [next.playerId]: [...(s.recentRolls[next.playerId] ?? []), rollSum].slice(-3),
+          },
+        }));
         animAdvanceTimer = window.setTimeout(() => {
           get().completeCurrentAnimation();
         }, durationMs);
@@ -161,8 +171,17 @@ export const useGameStore = create<GameStore>((set, get) => {
       }
 
       case 'TokenMoved': {
-        const stepDurationMs = reduced ? 40 : next.teleport ? 260 : next.path.length > 10 ? 110 : 165;
-        const totalMs = next.teleport ? stepDurationMs : Math.max(180, next.path.length * stepDurationMs + 90);
+        const stepCount = Math.max(1, next.path.length);
+        const stepDurationMs = reduced
+          ? 40
+          : next.teleport
+            ? 320
+            : stepCount > 10
+              ? Math.max(55, Math.floor(1750 / stepCount))
+              : 165;
+        const totalMs = next.teleport
+          ? stepDurationMs + 40
+          : Math.min(1980, Math.max(180, stepCount * stepDurationMs + 80));
         set({
           moveAnim: {
             id: animSeq++,
@@ -171,10 +190,18 @@ export const useGameStore = create<GameStore>((set, get) => {
             to: next.to,
             path: next.path,
             teleport: next.teleport,
+            passedStart: next.passedStart,
             startedAt: performance.now(),
             stepDurationMs,
           },
         });
+        if (!reduced && next.to === 0 && next.passedStart) {
+          const cid = animSeq++;
+          set({ confettiBurstId: cid });
+          window.setTimeout(() => {
+            set((s) => (s.confettiBurstId === cid ? { confettiBurstId: 0 } : s));
+          }, 1400);
+        }
         animAdvanceTimer = window.setTimeout(() => {
           get().completeCurrentAnimation();
         }, totalMs);
@@ -417,6 +444,18 @@ export const useGameStore = create<GameStore>((set, get) => {
         return;
       }
 
+      case 'AuctionEnded': {
+        if (!reduced && next.winnerId) {
+          const cid = animSeq++;
+          set({ confettiBurstId: cid });
+          window.setTimeout(() => {
+            set((s) => (s.confettiBurstId === cid ? { confettiBurstId: 0 } : s));
+          }, 1400);
+        }
+        processNextEvent();
+        return;
+      }
+
       case 'Error': {
         audioEngine.play('error');
         ui.pushToast('Action Blocked', next.message, 'danger');
@@ -441,9 +480,14 @@ export const useGameStore = create<GameStore>((set, get) => {
     activeChaos: null,
     activeIplEvent: null,
     coinBursts: [],
+    recentRolls: {},
+    confettiBurstId: 0,
     lastError: null,
     engineCrashed: false,
     hasSavedMatch: Boolean(loadMatch().payload),
+    pendingRollTurn: null,
+
+    clearPendingRoll: () => set({ pendingRollTurn: null }),
 
     checkSavedMatch: () => {
       const res = loadMatch();
@@ -512,21 +556,28 @@ export const useGameStore = create<GameStore>((set, get) => {
       const prevScreen = get().screen;
       const ui = useUiStore.getState();
       audioEngine.configure({ ...ui.settings, mapId: nextState.map });
-      if (prevScreen !== 'playing') {
+      const isReconnectOrSnap = prevScreen !== 'playing' || events.length === 0;
+      if (isReconnectOrSnap) {
         clearTimers();
-        ui.closeModal();
         ui.setBotThinking(null);
+      }
+      if (prevScreen !== 'playing') {
+        ui.closeModal();
       }
       document.body.dataset.state = nextState.turn.phase === 'GAME_OVER' ? 'gameover' : 'playing';
 
       set((s) => ({
         screen: 'playing',
         gameState: nextState,
-        eventQueue: [...s.eventQueue, ...events],
+        eventQueue: events.length === 0 ? [] : [...s.eventQueue, ...events],
+        animating: events.length === 0 ? false : s.animating,
+        diceAnim: events.length === 0 ? null : s.diceAnim,
+        moveAnim: events.length === 0 ? null : s.moveAnim,
+        pendingRollTurn: null,
         lastError: null,
         engineCrashed: false,
       }));
-      if (!get().animating && events.length > 0) {
+      if (events.length > 0 && !get().animating) {
         processNextEvent();
       }
     },
@@ -543,12 +594,13 @@ export const useGameStore = create<GameStore>((set, get) => {
         diceAnim: null,
         moveAnim: null,
         activeCard: null,
+        pendingRollTurn: null,
         engineCrashed: false,
       });
     },
 
     dispatch: (action) => {
-      const { gameState, animating } = get();
+      const { gameState, animating, pendingRollTurn } = get();
       if (!gameState) return;
 
       const room = useRoomStore.getState().room;
@@ -557,6 +609,12 @@ export const useGameStore = create<GameStore>((set, get) => {
 
       if (room) {
         if (animating && !isAuctionAction) return;
+        if (action.type === 'ROLL') {
+          if (pendingRollTurn === gameState.turn.turnNumber || gameState.turn.phase !== 'AWAIT_ROLL') {
+            return;
+          }
+          set({ pendingRollTurn: gameState.turn.turnNumber });
+        }
         wsClient.send({ type: 'GAME_ACTION', payload: { action } });
         return;
       }

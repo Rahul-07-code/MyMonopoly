@@ -23,6 +23,7 @@ import {
   getPlayerOwnedTiles,
 } from './selectors';
 import { expireInvalidActiveTrades, expireTradesForPlayer } from './trade';
+import { buildMovementPath } from '../board/board2dMath';
 import type { GameEvent, GameState } from './types';
 
 export function movePlayerAndResolve(
@@ -41,34 +42,7 @@ export function movePlayerAndResolve(
   if (!player || player.bankrupt) return;
   const map = getMap(state);
   const from = player.position;
-  const path: number[] = [];
-  let passedStart = false;
-
-  if (options.teleport) {
-    path.push(targetIndex);
-  } else if (options.backward) {
-    let cur = from;
-    while (cur !== targetIndex) {
-      cur = (cur - 1 + map.tileCount) % map.tileCount;
-      path.push(cur);
-    }
-  } else {
-    let cur = from;
-    if (cur === targetIndex && options.collectSalary) {
-      // Full lap onto same tile
-      for (let i = 0; i < map.tileCount; i++) {
-        cur = (cur + 1) % map.tileCount;
-        path.push(cur);
-        if (cur === 0) passedStart = true;
-      }
-    } else {
-      while (cur !== targetIndex) {
-        cur = (cur + 1) % map.tileCount;
-        path.push(cur);
-        if (cur === 0) passedStart = true;
-      }
-    }
-  }
+  const { path, passedStart } = buildMovementPath(from, targetIndex, map.tileCount, options);
 
   player.position = targetIndex;
   const salaryEarned = options.collectSalary && passedStart;
