@@ -40,13 +40,14 @@ export function useTurnTimer(): { secondsLeft: number | null; totalSeconds: numb
       limit !== null
   );
 
-  // Online mode: track authoritative server deadline
+  // Online mode: track authoritative server deadline (visually pause ticking while dice/move animate)
   useEffect(() => {
     if (!room) return;
     if (!isHumanTurn || serverTimerKind !== 'turn' || !serverDeadlineMs) {
       setSecondsLeft(null);
       return;
     }
+    if (animating) return;
     const update = () => {
       const rem = Math.max(0, Math.ceil((serverDeadlineMs - Date.now()) / 1000));
       setSecondsLeft(rem);
@@ -54,7 +55,7 @@ export function useTurnTimer(): { secondsLeft: number | null; totalSeconds: numb
     update();
     const id = window.setInterval(update, 400);
     return () => window.clearInterval(id);
-  }, [room, isHumanTurn, serverTimerKind, serverDeadlineMs]);
+  }, [room, isHumanTurn, animating, serverTimerKind, serverDeadlineMs]);
 
   // Solo mode: local countdown
   useEffect(() => {
