@@ -4,7 +4,7 @@ import http from 'node:http';
 import { WebSocket } from 'ws';
 import { startGameServer } from '../../../server/index';
 import { RoomManager } from '../../../server/roomManager';
-import { getTileGridPlacement, getTokenPercentPosition } from '../../board/board2dMath';
+import { buildMovementPath, getTileGridPlacement, getTokenPercentPosition } from '../../board/board2dMath';
 import { DEFAULT_HOUSE_RULES, PLAYER_COLORS, TOKENS } from '../../data/constants';
 import { MAP_LIST, getMapById } from '../../data/maps';
 import { applyAction, createInitialState } from '../reducer';
@@ -484,4 +484,190 @@ test('LEAVE-02: Live WebSocket LEAVE_GAME cleans up leaving player, triggers win
   } finally {
     await srv.close();
   }
+});
+
+// ─── Dice, Token Path, Chat & Duplicate Roll Tests ────────────────────────────
+
+test('DICE-01: Seeded dice result matches DiceRolled event deterministically and 3rd doubles sends to jail', () => {
+  const cfg = makeConfig('metros', 9191);
+  const sA = createInitialState(cfg);
+  const sB = createInitialState(cfg);
+
+  const rA = applyAction(sA, { type: 'ROLL' });
+  const rB = applyAction(sB, { type: 'ROLL' });
+  const evA = rA.events.find((e) => e.type === 'DiceRolled');
+  const evB = rB.events.find((e) => e.type === 'DiceRolled');
+
+  assert.ok(evA && evA.type === 'DiceRolled');
+  assert.ok(evB && evB.type === 'DiceRolled');
+  assert.deepEqual(evA.dice, rA.state.turn.lastRoll);
+  assert.deepEqual(evA.dice, evB.dice);
+
+  // Find a seed that produces a double on the first roll, then simulate 3rd consecutive double
+  let doubleSeed = 1;
+  while (doubleSeed < 500) {
+    const probe = createInitialState(makeConfig('metros', doubleSeed));
+    const pr = applyAction(probe, { type: 'ROLL' });
+    const dr = pr.events.find((e) => e.type === 'DiceRolled');
+    if (dr && dr.type === 'DiceRolled' && dr.isDoubles) break;
+    doubleSeed += 1;
+  }
+  assert.ok(doubleSeed < 500, 'Expected a deterministic doubles seed');
+
+  const thirdState = createInitialState(makeConfig('metros', doubleSeed));
+  thirdState.turn.doubles = 2; // Already rolled 2 consecutive doubles this turn
+  const activeId = thirdState.turn.player;
+  const thirdRes = applyAction(thirdState, { type: 'ROLL' });
+  const pAfter = thirdRes.state.players.find((p) => p.id === activeId)!;
+  assert.equal(pAfter.jail.in, true);
+  assert.ok(thirdRes.events.some((e) => e.type === 'JailChanged' && e.inJail));
+});
+
+test('PATH-01: buildMovementPath handles wrap-around (39 -> 0), backward moves, teleports & 8-player grid', () => {
+  // Wrap-around past GO
+  const wrap = buildMovementPath(38, 2, 40, { collectSalary: true });
+  assert.deepEqual(wrap.path, [39, 0, 1, 2]);
+  assert.equal(wrap.passedStart, true);
+
+  // Backward move (moveBack 3)
+  const back = buildMovementPath(2, 39, 40, { backward: true });
+  assert.deepEqual(back.path, [1, 0, 39]);
+  assert.equal(back.passedStart, false);
+
+  // Direct teleport (Go To Jail)
+  const jump = buildMovementPath(30, 10, 40, { teleport: true });
+  assert.deepEqual(jump.path, [10]);
+  assert.equal(jump.passedStart, false);
+
+  // Full lap onto same tile
+  const lap = buildMovementPath(0, 0, 40, { collectSalary: true });
+  assert.equal(lap.path.length, 40);
+  assert.equal(lap.path[39], 0);
+  assert.equal(lap.passedStart, true);
+
+  // 8-player non-overlapping interior tile layout stays inside board bounds [0, 100]
+  const map = getMapById('metros');
+  const coords = Array.from({ length: 8 }, (_, idx) =>
+    getTokenPercentPosition(1, idx, 8, false, false, map)
+  );
+  const uniqueKeys = new Set(coords.map((c) => `${c.leftPct.toFixed(2)},${c.topPct.toFixed(2)}`));
+  assert.equal(uniqueKeys.size, 8);
+  for (const c of coords) {
+    assert.ok(c.leftPct > 0 && c.leftPct < 100);
+    assert.ok(c.topPct > 0 && c.topPct < 100);
+  }
+});
+
+test('CHAT-01: Room chat isolates rooms, delivers history on join/reconnect, rate-limits & ignores spoofed sender', () => {
+  const rm = new RoomManager();
+  const aMsgs: ServerMessage[] = [];
+  const bMsgs: ServerMessage[] = [];
+  const cMsgs: ServerMessage[] = [];
+
+  rm.registerSink({ id: 'a', send: (m) => aMsgs.push(m) });
+  rm.registerSink({ id: 'b', send: (m) => bMsgs.push(m) });
+  rm.registerSink({ id: 'c', send: (m) => cMsgs.push(m) });
+
+  rm.handleMessage('a', { type: 'CREATE_ROOM', payload: { playerName: 'Alice', mapId: 'metros' } });
+  const aJoin = aMsgs.find((m) => m.type === 'ROOM_JOINED');
+  assert.ok(aJoin && aJoin.type === 'ROOM_JOINED');
+  const room1Code = aJoin.payload.room.code;
+
+  rm.handleMessage('b', { type: 'JOIN_ROOM', payload: { roomCode: room1Code, playerName: 'Bob' } });
+  const bJoin = bMsgs.find((m) => m.type === 'ROOM_JOINED');
+  assert.ok(bJoin && bJoin.type === 'ROOM_JOINED');
+
+  // Separate Room 2 host
+  rm.handleMessage('c', { type: 'CREATE_ROOM', payload: { playerName: 'Carol', mapId: 'metros' } });
+
+  // Spoofed fields in payload must be ignored; server assigns p1 / Alice; control chars stripped
+  rm.handleMessage('a', {
+    type: 'chat:send',
+    payload: {
+      text: '  Hello\x07 Bob!  ',
+      playerId: 'p99',
+      name: 'Evil',
+      ts: 1,
+    } as unknown as { text: string },
+  });
+
+  const bChat = bMsgs.filter((m) => m.type === 'chat:message' && m.payload.kind === 'user');
+  assert.equal(bChat.length, 1);
+  assert.equal(bChat[0].type, 'chat:message');
+  if (bChat[0].type === 'chat:message') {
+    assert.equal(bChat[0].payload.playerId, 'p1');
+    assert.equal(bChat[0].payload.name, 'Alice');
+    assert.equal(bChat[0].payload.text, 'Hello Bob!');
+    assert.ok(bChat[0].payload.ts > 1000);
+  }
+
+  // Room 2 (Carol) must NEVER receive Room 1's chat
+  assert.equal(cMsgs.filter((m) => m.type === 'chat:message').length, 0);
+
+  // Empty & >200 char validation
+  rm.handleMessage('a', { type: 'chat:send', payload: { text: '   \n\t  ' } });
+  assert.equal(bMsgs.filter((m) => m.type === 'chat:message' && m.payload.kind === 'user').length, 1);
+
+  const longText = 'x'.repeat(250);
+  rm.handleMessage('a', { type: 'chat:send', payload: { text: longText } });
+  const latestUserMsg = bMsgs.filter((m) => m.type === 'chat:message' && m.payload.kind === 'user').pop();
+  assert.ok(latestUserMsg && latestUserMsg.type === 'chat:message');
+  assert.equal(latestUserMsg.payload.text.length, 200);
+
+  // Rate limit: 5 messages / 5s -> 6th triggers chat:rate_limited
+  rm.handleMessage('a', { type: 'chat:send', payload: { text: 'msg 3' } });
+  rm.handleMessage('a', { type: 'chat:send', payload: { text: 'msg 4' } });
+  rm.handleMessage('a', { type: 'chat:send', payload: { text: 'msg 5' } });
+  rm.handleMessage('a', { type: 'chat:send', payload: { text: 'msg 6 blocked' } });
+  assert.ok(aMsgs.some((m) => m.type === 'chat:rate_limited'));
+
+  // Reconnect delivers chat:history to Bob
+  const b2Msgs: ServerMessage[] = [];
+  rm.registerSink({ id: 'b2', send: (m) => b2Msgs.push(m) });
+  rm.handleMessage('b2', {
+    type: 'JOIN_ROOM',
+    payload: { roomCode: room1Code, playerName: 'Bob', reconnectToken: bJoin.payload.reconnectToken },
+  });
+  const hist = b2Msgs.find((m) => m.type === 'chat:history');
+  assert.ok(hist && hist.type === 'chat:history');
+  assert.ok(hist.payload.messages.some((m) => m.text === 'Hello Bob!'));
+
+  rm.destroy();
+});
+
+test('ROLL-01: Duplicate and out-of-turn ROLL messages are rejected server-side', () => {
+  const rm = new RoomManager();
+  const aMsgs: ServerMessage[] = [];
+  const bMsgs: ServerMessage[] = [];
+  rm.registerSink({ id: 'a', send: (m) => aMsgs.push(m) });
+  rm.registerSink({ id: 'b', send: (m) => bMsgs.push(m) });
+
+  rm.handleMessage('a', { type: 'CREATE_ROOM', payload: { playerName: 'Host', mapId: 'metros' } });
+  const aJoin = aMsgs.find((m) => m.type === 'ROOM_JOINED');
+  assert.ok(aJoin && aJoin.type === 'ROOM_JOINED');
+  const code = aJoin.payload.room.code;
+
+  rm.handleMessage('b', { type: 'JOIN_ROOM', payload: { roomCode: code, playerName: 'Guest' } });
+  rm.handleMessage('b', { type: 'UPDATE_SELF', payload: { ready: true } });
+  rm.handleMessage('a', { type: 'START_GAME', payload: {} });
+
+  const startState = aMsgs.find((m) => m.type === 'GAME_STATE');
+  assert.ok(startState && startState.type === 'GAME_STATE');
+  const activeSlot = startState.payload.gameState.turn.player;
+  const activeSink = activeSlot === 'p1' ? 'a' : 'b';
+  const idleSink = activeSlot === 'p1' ? 'b' : 'a';
+  const idleInbox = idleSink === 'a' ? aMsgs : bMsgs;
+
+  // Out-of-turn player cannot roll
+  rm.handleMessage(idleSink, { type: 'GAME_ACTION', payload: { action: { type: 'ROLL' } } });
+  assert.ok(idleInbox.some((m) => m.type === 'ERROR' && m.payload.code === 'ACTION_FORBIDDEN'));
+
+  // Active player rolls once -> second immediate ROLL in same turn/phase is rejected
+  rm.handleMessage(activeSink, { type: 'GAME_ACTION', payload: { action: { type: 'ROLL' } } });
+  const stateCountBeforeDup = aMsgs.filter((m) => m.type === 'GAME_STATE').length;
+  rm.handleMessage(activeSink, { type: 'GAME_ACTION', payload: { action: { type: 'ROLL' } } });
+  const stateCountAfterDup = aMsgs.filter((m) => m.type === 'GAME_STATE').length;
+  assert.equal(stateCountAfterDup, stateCountBeforeDup);
+
+  rm.destroy();
 });

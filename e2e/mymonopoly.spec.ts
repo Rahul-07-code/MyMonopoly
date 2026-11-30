@@ -143,9 +143,19 @@ test('G: Real multiplayer room create/join, accidental reload reconnect, Rejoin 
   await expect(hostPage.getByTestId('activity-log-panel')).toBeVisible();
   await expect(guestPage.getByTestId('activity-log-panel')).toBeVisible();
 
-  // Simulate accidental reload by Guest
+  // Live synced multiplayer chat: Host sends message -> Guest receives it in real time
+  await hostPage.getByTestId('chat-toggle-btn').click();
+  await hostPage.getByTestId('chat-input').fill('Hello Virat from IPL table!');
+  await hostPage.getByTestId('chat-send-btn').click();
+
+  await guestPage.getByTestId('chat-toggle-btn').click();
+  await expect(guestPage.getByTestId('chat-message-list')).toContainText('Hello Virat from IPL table!');
+
+  // Simulate accidental reload by Guest -> chat history restored too
   await guestPage.reload();
   await expect(guestPage.getByTestId('activity-log-panel')).toBeVisible();
+  await guestPage.getByTestId('chat-toggle-btn').click();
+  await expect(guestPage.getByTestId('chat-message-list')).toContainText('Hello Virat from IPL table!');
   // Disconnect & Reconnect events logged
   await expect(hostPage.getByTestId('activity-log-panel')).toContainText(/reconnected/i);
 
