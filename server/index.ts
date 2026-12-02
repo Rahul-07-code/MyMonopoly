@@ -5,6 +5,7 @@ import path from 'path';
 import fs from 'fs';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { ClientMessage, ServerMessage } from '../src/network/types';
+import { metrics, verifyMetricsAccess } from './metrics';
 import { RoomManager } from './roomManager';
 
 export function getLanIpAddresses(): string[] {
@@ -61,6 +62,24 @@ export function startGameServer(options?: {
   });
 
   app.use(express.json());
+  app.use(metrics.httpMiddleware);
+
+  app.get('/metrics', async (req, res) => {
+    const auth = verifyMetricsAccess(req);
+    if (!auth.allowed) {
+      res.status(auth.status).json({ error: auth.message });
+      return;
+    }
+    try {
+      const out = await metrics.renderMetricsText();
+      res.setHeader('Content-Type', out.contentType);
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(200).send(out.body);
+    } catch {
+      metrics.backendExceptionsTotal.inc({ source: 'metrics_scrape' });
+      res.status(500).json({ error: 'Failed to collect metrics.' });
+    }
+  });
 
   app.get('/api/health', (_req, res) => {
     res.json({
@@ -89,7 +108,11 @@ export function startGameServer(options?: {
   if (shouldServeStatic && fs.existsSync(distDir)) {
     app.use(express.static(distDir));
     app.get('*', (req, res, next) => {
-      if (req.path.startsWith('/api') || req.path.startsWith('/ws')) {
+      if (
+        req.path.startsWith('/api') ||
+        req.path.startsWith('/ws') ||
+        req.path === '/metrics'
+      ) {
         next();
         return;
       }
@@ -103,9 +126,27 @@ export function startGameServer(options?: {
   let sinkSeq = 1;
   const aliveMap = new WeakMap<WebSocket, boolean>();
 
+  wss.on('error', () => {
+    metrics.wsConnectionFailuresTotal.inc({ reason: 'server_error' });
+    metrics.backendExceptionsTotal.inc({ source: 'wss_error' });
+  });
+
   wss.on('connection', (ws: WebSocket) => {
     const sinkId = `ws_${sinkSeq++}`;
     aliveMap.set(ws, true);
+    let socketClosed = false;
+    metrics.wsConnectionsActive.inc();
+
+    const finalizeSocket = (countDisconnect: boolean) => {
+      if (!socketClosed) {
+        socketClosed = true;
+        metrics.wsConnectionsActive.dec();
+        if (countDisconnect) {
+          metrics.wsDisconnectionsTotal.inc();
+        }
+      }
+      roomManager.unregisterSink(sinkId);
+    };
 
     roomManager.registerSink({
       id: sinkId,
@@ -121,12 +162,12 @@ export function startGameServer(options?: {
     });
 
     ws.on('message', (raw: Buffer | string) => {
+      let msg: ClientMessage;
       try {
         const text = typeof raw === 'string' ? raw : raw.toString('utf8');
-        const msg = JSON.parse(text) as ClientMessage;
-        if (!msg || typeof msg.type !== 'string') return;
-        roomManager.handleMessage(sinkId, msg);
+        msg = JSON.parse(text) as ClientMessage;
       } catch {
+        metrics.wsConnectionFailuresTotal.inc({ reason: 'bad_message' });
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(
             JSON.stringify({
@@ -135,15 +176,34 @@ export function startGameServer(options?: {
             } satisfies ServerMessage)
           );
         }
+        return;
+      }
+
+      if (!msg || typeof msg.type !== 'string') return;
+      try {
+        roomManager.handleMessage(sinkId, msg);
+      } catch (err) {
+        metrics.backendExceptionsTotal.inc({ source: 'ws_message' });
+        console.error('[KMITCoons Server] Unhandled WS message error:', err);
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(
+            JSON.stringify({
+              type: 'ERROR',
+              payload: { code: 'INTERNAL_ERROR', message: 'Internal server error.' },
+            } satisfies ServerMessage)
+          );
+        }
       }
     });
 
     ws.on('close', () => {
-      roomManager.unregisterSink(sinkId);
+      finalizeSocket(true);
     });
 
     ws.on('error', () => {
-      roomManager.unregisterSink(sinkId);
+      metrics.wsConnectionFailuresTotal.inc({ reason: 'socket_error' });
+      metrics.backendExceptionsTotal.inc({ source: 'ws_error' });
+      finalizeSocket(true);
     });
   });
 

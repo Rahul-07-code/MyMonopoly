@@ -201,3 +201,140 @@ test('H & I: All 6 maps load cleanly on desktop and mobile with no broken images
   expect(q.pageErrors).toEqual([]);
   expect(q.failedRequests).toEqual([]);
 });
+
+function readPromMetric(body: string, name: string, labelMatch?: string): number {
+  for (const line of body.split('\n')) {
+    if (!line || line.startsWith('#')) continue;
+    if (!line.startsWith(name)) continue;
+    if (labelMatch) {
+      if (line.includes(labelMatch)) {
+        const val = Number(line.split(/\s+/).pop());
+        return Number.isFinite(val) ? val : 0;
+      }
+    } else if (line.startsWith(`${name} `)) {
+      const val = Number(line.split(/\s+/).pop());
+      return Number.isFinite(val) ? val : 0;
+    }
+  }
+  return 0;
+}
+
+test('M: Two real browser sessions update Prometheus /metrics accurately without double-counting reconnects or leaking PII', async ({ browser, request }) => {
+  const hostCtx = await browser.newContext();
+  const guestCtx = await browser.newContext();
+  const hostPage = await hostCtx.newPage();
+  const guestPage = await guestCtx.newPage();
+
+  const hq = attachQualityListeners(hostPage);
+  const gq = attachQualityListeners(guestPage);
+
+  try {
+    const beforeRes = await request.get('/metrics');
+    expect(beforeRes.status()).toBe(200);
+    const beforeBody = await beforeRes.text();
+    const beforeRooms = readPromMetric(beforeBody, 'mymonopoly_active_rooms');
+    const beforePlayers = readPromMetric(beforeBody, 'mymonopoly_active_players');
+    const beforeReconnectSuccess = readPromMetric(
+      beforeBody,
+      'mymonopoly_player_reconnections_total',
+      'status="success"'
+    );
+    const beforeStarted = readPromMetric(
+      beforeBody,
+      'mymonopoly_games_started_total',
+      'map_id="ipl-cricket-universe"'
+    );
+    const beforeDice = readPromMetric(
+      beforeBody,
+      'mymonopoly_dice_rolls_total',
+      'map_id="ipl-cricket-universe"'
+    );
+
+    const beforeCompleted = readPromMetric(
+      beforeBody,
+      'mymonopoly_games_completed_total',
+      'map_id="ipl-cricket-universe"'
+    );
+
+    // Host creates room on IPL Cricket Universe
+    await hostPage.goto('/');
+    await hostPage.getByRole('button', { name: /Create Room/i }).click();
+    await hostPage.getByTestId('map-card-ipl-cricket-universe').click();
+    await hostPage.getByRole('button', { name: /Create Room & Open Lobby/i }).click();
+    await expect(hostPage.getByRole('button', { name: /Copy Code/i })).toBeVisible();
+    const roomCode = new URL(hostPage.url()).searchParams.get('room') ?? '';
+    expect(roomCode.length).toBe(6);
+
+    // Guest joins via room code
+    await guestPage.goto(`/?room=${roomCode}`);
+    await guestPage.getByPlaceholder(/Enter your name/i).fill('MonitoringGuestPII');
+    await guestPage.getByRole('button', { name: /Join Room/i }).click();
+    await expect(guestPage.getByTestId('room-code-display')).toBeVisible();
+
+    // Both players active -> verify /metrics incremented active players (+2) and active rooms (+1)
+    const lobbyMetricsRes = await request.get('/metrics');
+    expect(lobbyMetricsRes.status()).toBe(200);
+    const lobbyBody = await lobbyMetricsRes.text();
+    expect(readPromMetric(lobbyBody, 'mymonopoly_active_players')).toBe(beforePlayers + 2);
+    expect(readPromMetric(lobbyBody, 'mymonopoly_active_rooms')).toBe(beforeRooms + 1);
+    expect(lobbyBody).not.toContain('MonitoringGuestPII');
+    expect(lobbyBody).not.toContain(roomCode);
+
+    // Start game
+    await guestPage.getByRole('button', { name: /Ready/i }).click();
+    await hostPage.getByRole('button', { name: /Start Game/i }).click();
+    await expect(hostPage.getByTestId('activity-log-panel')).toBeVisible();
+    await expect(guestPage.getByTestId('activity-log-panel')).toBeVisible();
+
+    // Simulate real page reload by Guest (reconnect)
+    await guestPage.reload();
+    await expect(guestPage.getByTestId('activity-log-panel')).toBeVisible();
+    await expect(hostPage.getByTestId('activity-log-panel')).toContainText(/reconnected/i);
+
+    // Roll dice on whichever browser holds the current turn (`center-roll-btn` only renders for current roller)
+    const hostCanRoll = await hostPage.getByTestId('center-roll-btn').isVisible();
+    if (hostCanRoll) {
+      await hostPage.getByTestId('center-roll-btn').click();
+    } else {
+      await guestPage.getByTestId('center-roll-btn').click();
+    }
+    await expect(hostPage.getByTestId('activity-log-panel')).toContainText(/rolled/i);
+
+    // Check /metrics after reconnect + dice roll
+    const liveMetricsRes = await request.get('/metrics');
+    expect(liveMetricsRes.status()).toBe(200);
+    const liveBody = await liveMetricsRes.text();
+    expect(readPromMetric(liveBody, 'mymonopoly_active_players')).toBe(beforePlayers + 2);
+    expect(
+      readPromMetric(liveBody, 'mymonopoly_player_reconnections_total', 'status="success"')
+    ).toBe(beforeReconnectSuccess + 1);
+    expect(
+      readPromMetric(liveBody, 'mymonopoly_games_started_total', 'map_id="ipl-cricket-universe"')
+    ).toBe(beforeStarted + 1);
+    expect(
+      readPromMetric(liveBody, 'mymonopoly_dice_rolls_total', 'map_id="ipl-cricket-universe"')
+    ).toBe(beforeDice + 1);
+    expect(liveBody).not.toContain('MonitoringGuestPII');
+    expect(liveBody).not.toContain(roomCode);
+
+    // Guest forfeits cleanly -> match ends on Host screen and completion metric increments
+    await guestPage.getByRole('button', { name: /Leave Game/i }).click();
+    await guestPage.getByRole('button', { name: /Confirm Leave|Leave Match/i }).click();
+    await expect(guestPage.getByRole('button', { name: /Create Room/i })).toBeVisible();
+
+    const afterMetricsRes = await request.get('/metrics');
+    expect(afterMetricsRes.status()).toBe(200);
+    const afterBody = await afterMetricsRes.text();
+    expect(
+      readPromMetric(afterBody, 'mymonopoly_games_completed_total', 'map_id="ipl-cricket-universe"')
+    ).toBe(beforeCompleted + 1);
+
+    expect(hq.consoleErrors).toEqual([]);
+    expect(hq.pageErrors).toEqual([]);
+    expect(gq.consoleErrors).toEqual([]);
+    expect(gq.pageErrors).toEqual([]);
+  } finally {
+    await hostCtx.close();
+    await guestCtx.close();
+  }
+});

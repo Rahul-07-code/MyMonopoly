@@ -1,0 +1,32 @@
+# Prometheus 3.x scrape configuration for MyMonopoly (Render production backend).
+#
+# IMPORTANT:
+# - Replace YOUR-RENDER-BACKEND.onrender.com with your verified Render service hostname
+#   (for example: my-service-name.onrender.com). Do NOT include https:// in targets.
+# - Create your local secret token file next to your active Prometheus config or at
+#   monitoring/prometheus-token.txt (gitignored) matching Render's METRICS_TOKEN env var.
+# - If you already have C:\monitoring\prometheus\prometheus.yml (for other jobs such as
+#   localhost:9090 or localhost:4000), merge the `mymonopoly-production` job under your
+#   existing `scrape_configs:` instead of overwriting your file.
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: "mymonopoly-production"
+    metrics_path: "/metrics"
+    scheme: "https"
+    scrape_interval: 15s
+    scrape_timeout: 10s
+
+    static_configs:
+      - targets:
+          - "YOUR-RENDER-BACKEND.onrender.com"
+
+    authorization:
+      type: "Bearer"
+      # Resolved relative to the directory containing prometheus.yml when running Prometheus,
+      # or use an absolute Windows path such as C:/monitoring/prometheus/mymonopoly-token.txt
+      # when merging this job into C:\monitoring\prometheus\prometheus.yml.
+      credentials_file: "prometheus-token.txt"

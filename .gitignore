@@ -11,3 +11,5 @@ bun.lock
 render.yaml
 test-results/
 playwright-report/
+monitoring/prometheus-token.txt
+monitoring/*-token.txt

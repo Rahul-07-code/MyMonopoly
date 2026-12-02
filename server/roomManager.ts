@@ -37,6 +37,7 @@ import type {
   RoomMember,
   ServerMessage,
 } from '../src/network/types';
+import { metrics, normalizeMapId } from './metrics';
 
 export interface ClientSink {
   id: string;
@@ -60,6 +61,7 @@ interface InternalRoom {
   members: InternalMember[];
   gameState: GameState | null;
   createdAt: number;
+  matchStartedAt: number | null;
   seed: number;
   nextSlotSeq: number;
   botTimer: ReturnType<typeof setTimeout> | null;
@@ -191,6 +193,59 @@ export class RoomManager {
     this.rooms.clear();
     this.sinkToRoom.clear();
     this.sinks.clear();
+    this.syncMetrics();
+  }
+
+  private syncMetrics(): void {
+    let activePlayers = 0;
+    const activeGamesByMap: Record<string, number> = {};
+    for (const room of this.rooms.values()) {
+      for (const m of room.members) {
+        if (m.kind === 'human' && m.connected && !m.leftGame) {
+          activePlayers++;
+        }
+      }
+      if (room.phase === 'playing') {
+        const mId = normalizeMapId(room.mapId);
+        activeGamesByMap[mId] = (activeGamesByMap[mId] ?? 0) + 1;
+      }
+    }
+    metrics.syncSnapshotGauges({
+      activeRooms: this.rooms.size,
+      activePlayers,
+      activeGamesByMap,
+    });
+  }
+
+  private normalizeWinReason(
+    events: GameEvent[]
+  ): 'last_standing' | 'round_limit' | 'stalemate' | 'completed' {
+    const winEv = events.find((e) => e.type === 'GameWon');
+    if (!winEv || winEv.type !== 'GameWon') return 'completed';
+    const r = winEv.reason.toLowerCase();
+    if (r.includes('round limit')) return 'round_limit';
+    if (r.includes('stalemate')) return 'stalemate';
+    if (r.includes('last tycoon')) return 'last_standing';
+    return 'completed';
+  }
+
+  private recordMatchStarted(room: InternalRoom): void {
+    const mapId = normalizeMapId(room.mapId);
+    room.matchStartedAt = Date.now();
+    metrics.gamesStartedTotal.inc({ map_id: mapId });
+    metrics.playersPerGame.observe({ map_id: mapId }, room.members.length);
+    this.syncMetrics();
+  }
+
+  private recordMatchCompleted(room: InternalRoom, events: GameEvent[]): void {
+    const mapId = normalizeMapId(room.mapId);
+    const reason = this.normalizeWinReason(events);
+    metrics.gamesCompletedTotal.inc({ map_id: mapId, reason });
+    if (room.matchStartedAt !== null) {
+      const durationSec = Math.max(0, (Date.now() - room.matchStartedAt) / 1000);
+      metrics.gameDurationSeconds.observe({ map_id: mapId }, durationSec);
+      room.matchStartedAt = null;
+    }
   }
 
   // ── Room Lifecycle ──────────────────────────────────────────────────────────
@@ -207,6 +262,12 @@ export class RoomManager {
     sinkId: string,
     payload: Extract<ClientMessage, { type: 'CREATE_ROOM' }>['payload']
   ): void {
+    if (!payload || typeof payload !== 'object') {
+      metrics.roomCreationFailuresTotal.inc({ reason: 'invalid_payload' });
+      this.sendError(sinkId, 'INVALID_PAYLOAD', 'Invalid room creation payload.');
+      return;
+    }
+
     // Detach from any previous room
     this.detachSinkFromRoom(sinkId, true);
 
@@ -259,6 +320,7 @@ export class RoomManager {
       members: [hostMember],
       gameState: null,
       createdAt: Date.now(),
+      matchStartedAt: null,
       seed: Math.floor(Date.now() % 1000000) || 4242,
       nextSlotSeq: 2,
       botTimer: null,
@@ -275,6 +337,12 @@ export class RoomManager {
 
     this.rooms.set(code, room);
     this.sinkToRoom.set(sinkId, { roomCode: code, memberId });
+
+    const normalizedMap = normalizeMapId(mapId);
+    metrics.roomsCreatedTotal.inc({ map_id: normalizedMap });
+    metrics.playerSessionsCreatedTotal.inc();
+    metrics.playerJoinsTotal.inc({ map_id: normalizedMap });
+    this.syncMetrics();
 
     this.sendToSink(sinkId, {
       type: 'ROOM_JOINED',
@@ -294,12 +362,14 @@ export class RoomManager {
   ): void {
     const code = normaliseRoomCode(payload.roomCode ?? '');
     if (!isValidRoomCode(code)) {
+      metrics.roomJoinFailuresTotal.inc({ reason: 'invalid_code' });
       this.sendError(sinkId, 'INVALID_CODE', 'Enter a valid 4–10 character room code.');
       return;
     }
 
     const room = this.rooms.get(code);
     if (!room) {
+      metrics.roomJoinFailuresTotal.inc({ reason: 'not_found' });
       this.sendError(
         sinkId,
         'ROOM_NOT_FOUND',
@@ -310,9 +380,13 @@ export class RoomManager {
 
     // 1. Check Reconnect Token first (allows rejoining mid-match or lobby without duplicating)
     if (payload.reconnectToken) {
+      metrics.playerReconnectionsTotal.inc({ status: 'attempt' });
       const existing = room.members.find((m) => m.reconnectToken === payload.reconnectToken);
       if (existing) {
         this.detachSinkFromRoom(sinkId, true);
+        if (existing.sinkId && existing.sinkId !== sinkId) {
+          this.sinkToRoom.delete(existing.sinkId);
+        }
         const timer = room.disconnectTimers.get(existing.id);
         if (timer) {
           clearTimeout(timer);
@@ -320,6 +394,7 @@ export class RoomManager {
         }
         existing.connected = true;
         existing.sinkId = sinkId;
+        metrics.playerReconnectionsTotal.inc({ status: 'success' });
 
         if (room.gameState) {
           const gp = getPlayer(room.gameState, existing.slotId);
@@ -338,6 +413,7 @@ export class RoomManager {
         }
 
         this.sinkToRoom.set(sinkId, { roomCode: room.code, memberId: existing.id });
+        this.syncMetrics();
         this.sendToSink(sinkId, {
           type: 'ROOM_JOINED',
           payload: {
@@ -359,10 +435,12 @@ export class RoomManager {
         }
         return;
       }
+      metrics.playerReconnectionsTotal.inc({ status: 'failed' });
     }
 
     // 2. Fresh join validation
     if (room.phase !== 'lobby') {
+      metrics.roomJoinFailuresTotal.inc({ reason: 'match_started' });
       this.sendError(
         sinkId,
         'MATCH_STARTED',
@@ -372,6 +450,7 @@ export class RoomManager {
     }
 
     if (room.members.length >= room.maxPlayers) {
+      metrics.roomJoinFailuresTotal.inc({ reason: 'room_full' });
       this.sendError(
         sinkId,
         'ROOM_FULL',
@@ -418,6 +497,9 @@ export class RoomManager {
 
     room.members.push(member);
     this.sinkToRoom.set(sinkId, { roomCode: room.code, memberId });
+    metrics.playerSessionsCreatedTotal.inc();
+    metrics.playerJoinsTotal.inc({ map_id: normalizeMapId(room.mapId) });
+    this.syncMetrics();
 
     this.sendToSink(sinkId, {
       type: 'ROOM_JOINED',
@@ -457,12 +539,22 @@ export class RoomManager {
 
     // Only act if this sink is still the active sink for the member
     if (member.sinkId !== sinkId) return;
+    const wasConnected = member.connected;
     member.sinkId = null;
     member.connected = false;
 
+    if (!explicitLeave && wasConnected) {
+      metrics.playerDisconnectsTotal.inc();
+    }
+
     if (room.phase === 'lobby' && explicitLeave) {
+      if (member.kind === 'human') {
+        metrics.roomExitsTotal.inc({ reason: 'lobby_leave' });
+        metrics.sessionDurationSeconds.observe(Math.max(0, (Date.now() - member.joinedAt) / 1000));
+      }
       room.members = room.members.filter((m) => m.id !== member.id);
       this.ensureHostOrCleanup(room);
+      this.syncMetrics();
       if (this.rooms.has(room.code)) {
         this.broadcastRoomState(room);
         this.pushSystemChat(room, `${member.name} left the room.`);
@@ -470,6 +562,7 @@ export class RoomManager {
       return;
     }
 
+    this.syncMetrics();
     this.broadcastRoomState(room);
 
     if (room.phase === 'playing' && room.gameState && !explicitLeave) {
@@ -494,8 +587,13 @@ export class RoomManager {
       if (member.connected) return;
 
       if (room.phase === 'lobby') {
+        if (member.kind === 'human') {
+          metrics.roomExitsTotal.inc({ reason: 'expired' });
+          metrics.sessionDurationSeconds.observe(Math.max(0, (Date.now() - member.joinedAt) / 1000));
+        }
         room.members = room.members.filter((m) => m.id !== member.id);
         this.ensureHostOrCleanup(room);
+        this.syncMetrics();
         if (this.rooms.has(room.code)) {
           this.broadcastRoomState(room);
         }
@@ -659,7 +757,12 @@ export class RoomManager {
         payload: { reason: 'You were removed from the room by the host.' },
       });
     }
+    if (target.kind === 'human') {
+      metrics.roomExitsTotal.inc({ reason: 'kicked' });
+      metrics.sessionDurationSeconds.observe(Math.max(0, (Date.now() - target.joinedAt) / 1000));
+    }
     room.members = room.members.filter((m) => m.id !== targetId);
+    this.syncMetrics();
     this.broadcastRoomState(room);
   }
 
@@ -728,6 +831,7 @@ export class RoomManager {
     room.lastAuctionSignature = null;
     room.lastTurnSignature = null;
 
+    this.recordMatchStarted(room);
     this.syncTimersAndBots(room);
     this.broadcastGameState(room, []);
   }
@@ -748,6 +852,7 @@ export class RoomManager {
     room.lastAuctionSignature = null;
     room.lastTurnSignature = null;
 
+    this.recordMatchStarted(room);
     this.syncTimersAndBots(room);
     this.broadcastGameState(room, []);
   }
@@ -763,6 +868,7 @@ export class RoomManager {
     this.clearRoomTimers(room);
     room.phase = 'lobby';
     room.gameState = null;
+    room.matchStartedAt = null;
     room.deadlineMs = null;
     room.timerKind = null;
     room.lastAuctionSignature = null;
@@ -770,6 +876,7 @@ export class RoomManager {
     for (const m of room.members) {
       if (m.kind === 'human' && !m.isHost) m.ready = false;
     }
+    this.syncMetrics();
     this.broadcastRoomState(room);
   }
 
@@ -784,6 +891,13 @@ export class RoomManager {
 
     const perm = validateMultiplayerAction(room.gameState, action, member.slotId);
     if (!perm.ok) {
+      if (
+        action.type === 'PROPOSE_TRADE' ||
+        action.type === 'RESPOND_TRADE' ||
+        action.type === 'CANCEL_TRADE'
+      ) {
+        metrics.tradesTotal.inc({ map_id: normalizeMapId(room.mapId), result: 'failed' });
+      }
       this.sendError(sinkId, 'ACTION_FORBIDDEN', perm.error ?? 'Action not allowed.');
       return;
     }
@@ -813,6 +927,10 @@ export class RoomManager {
     member.connected = false;
     member.leftGame = true;
     member.reconnectToken = '';
+    if (member.kind === 'human') {
+      metrics.roomExitsTotal.inc({ reason: 'forfeit' });
+      metrics.sessionDurationSeconds.observe(Math.max(0, (Date.now() - member.joinedAt) / 1000));
+    }
 
     // Apply authoritative LEAVE_GAME state transition (returns assets, cancels trades, checks win, advances turn)
     let events: GameEvent[] = [];
@@ -821,6 +939,7 @@ export class RoomManager {
       if (!(result.events.length === 1 && result.events[0].type === 'Error')) {
         room.gameState = result.state;
         events = result.events;
+        metrics.recordGameEvents(room.mapId, events);
       }
     }
 
@@ -843,10 +962,14 @@ export class RoomManager {
     if (!anyHumanConnected) {
       this.clearRoomTimers(room);
       this.rooms.delete(room.code);
+      this.syncMetrics();
       return;
     }
 
     if (room.gameState.turn.phase === 'GAME_OVER') {
+      if (room.phase === 'playing') {
+        this.recordMatchCompleted(room, events);
+      }
       room.phase = 'gameover';
       this.clearRoomTimers(room);
       room.deadlineMs = null;
@@ -857,6 +980,7 @@ export class RoomManager {
       this.syncTimersAndBots(room);
     }
 
+    this.syncMetrics();
     this.broadcastGameState(room, events);
     this.pushSystemChat(room, `${member.name} left the game.`);
   }
@@ -880,18 +1004,30 @@ export class RoomManager {
 
     const result = applyAction(inputState, action);
     if (result.events.length === 1 && result.events[0].type === 'Error') {
+      if (
+        action.type === 'PROPOSE_TRADE' ||
+        action.type === 'RESPOND_TRADE' ||
+        action.type === 'CANCEL_TRADE'
+      ) {
+        metrics.tradesTotal.inc({ map_id: normalizeMapId(room.mapId), result: 'failed' });
+      }
       if (sourceSinkId) {
         this.sendError(sourceSinkId, 'INVALID_ACTION', result.events[0].message);
       }
       return;
     }
 
+    metrics.recordGameEvents(room.mapId, result.events);
     room.gameState = result.state;
     if (result.state.turn.phase === 'GAME_OVER') {
+      if (room.phase === 'playing') {
+        this.recordMatchCompleted(room, result.events);
+      }
       room.phase = 'gameover';
       this.clearRoomTimers(room);
       room.deadlineMs = null;
       room.timerKind = null;
+      this.syncMetrics();
     } else {
       this.syncTimersAndBots(room);
     }

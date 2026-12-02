@@ -165,6 +165,7 @@ cp .env.example .env
 | `PORT` | `3001` | Backend port (Render injects this automatically) |
 | `NODE_ENV` | `development` | Set to `production` on Render |
 | `FRONTEND_URL` | *(blank)* | Restrict CORS to this origin in production. Leave blank to allow all origins. |
+| `METRICS_TOKEN` | *(blank)* | Bearer token required for `GET /metrics` (required in production; fails closed with `503` if unset). |
 
 > **Never commit a `.env` file.** It is listed in `.gitignore`.
 
@@ -183,6 +184,16 @@ Quick setup:
 6. Deploy.
 
 👉 **See [DEPLOY.md](DEPLOY.md) for the complete step-by-step guide**, including environment variables, health checks, CORS setup, WebSocket configuration, and troubleshooting.
+
+---
+
+## 📊 Monitoring (Prometheus)
+
+The Express backend exposes Prometheus metrics at `GET /metrics` (`prom-client`) tracking active human player sessions, rooms, matches per map, dice rolls, property purchases, auctions, trades, HTTP latency, WebSocket health, and Node.js runtime metrics.
+
+- In production (`NODE_ENV=production`), set `METRICS_TOKEN` in Render so scrapes require `Authorization: Bearer <METRICS_TOKEN>` (without it, `/metrics` returns `503` rather than exposing data publicly).
+- A local Prometheus instance on your machine can scrape your deployed Render backend over HTTPS while your laptop and Prometheus process are running.
+- 👉 **See [monitoring/README.md](monitoring/README.md) and [monitoring/PROMQL_QUERIES.md](monitoring/PROMQL_QUERIES.md)** for Windows setup, merging into an existing Prometheus config, and ready-to-use PromQL queries.
 
 ---
 
