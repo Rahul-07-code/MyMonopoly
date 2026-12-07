@@ -1,9 +1,24 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { Dices, Gift, HelpCircle, Sparkles } from 'lucide-react';
+import {
+  Check,
+  Clock,
+  Dices,
+  FastForward,
+  Gift,
+  HelpCircle,
+  KeyRound,
+  ShoppingBag,
+  Sparkles,
+  TrainFront,
+  UserCheck,
+  X,
+} from 'lucide-react';
+import { JAIL_FINE } from '../data/constants';
 import { getMapById } from '../data/maps';
-import { getGroupById, getPlayer, isTileFrozen } from '../engine/selectors';
+import { canFastTravel, canPayJailFine, getGroupById, getPlayer, isTileFrozen } from '../engine/selectors';
 import { getMapTheme, preloadMapThemeAssets } from '../mapThemes';
 import { audioEngine } from '../services/audio';
+import { t } from '../services/strings';
 import { useGameStore } from '../store/gameStore';
 import { useRoomStore } from '../store/roomStore';
 import { useUiStore } from '../store/uiStore';
@@ -14,7 +29,11 @@ import { getTileGridPlacement, getTokenPercentPosition } from './board2dMath';
 
 let pFadeSeq = 1;
 
-export function Board2D() {
+interface Board2DProps {
+  secondsLeft?: number | null;
+}
+
+export function Board2D({ secondsLeft = null }: Board2DProps) {
   const gameState = useGameStore((s) => s.gameState);
   const diceAnim = useGameStore((s) => s.diceAnim);
   const moveAnim = useGameStore((s) => s.moveAnim);
@@ -27,6 +46,7 @@ export function Board2D() {
   const room = useRoomStore((s) => s.room);
   const slotId = useRoomStore((s) => s.slotId);
   const activeReactions = useRoomStore((s) => s.activeReactions);
+  const openModal = useUiStore((s) => s.openModal);
   const setSelectedTile = useUiStore((s) => s.setSelectedTile);
   const setHoveredTile = useUiStore((s) => s.setHoveredTile);
   const reducedMotion = useUiStore((s) => s.settings.reducedMotion);
@@ -37,10 +57,17 @@ export function Board2D() {
   const rollClickLockRef = useRef<boolean>(false);
   const lastHopRef = useRef<{ animId: number; step: number }>({ animId: -1, step: -1 });
   const prevBankruptRef = useRef<Record<string, boolean>>({});
+  const centerLogRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     rollClickLockRef.current = false;
   }, [gameState?.turn.turnNumber, gameState?.turn.phase, gameState?.turn.doubles]);
+
+  useEffect(() => {
+    const el = centerLogRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [gameState?.log.length]);
 
   // Snap animations cleanly if tab goes hidden or returns stale, and suppress CSS lag on window resize
   useEffect(() => {
@@ -206,7 +233,7 @@ export function Board2D() {
     <div
       data-map-id={map.id}
       style={boardCssVars}
-      className="relative aspect-square w-full max-w-[min(96vw,calc(100vh-170px))] lg:w-[min(calc(100vh-124px),calc(100vw-560px))] lg:min-w-[440px] lg:max-w-[920px] select-none rounded-2xl border shadow-[0_14px_44px_rgba(24,24,27,0.09)]"
+      className="relative aspect-square w-full max-w-[min(96vw,calc(100vh-148px))] lg:w-[min(calc(100vh-22px),100%,calc(55vw-16px))] lg:max-w-[980px] select-none rounded-2xl border shadow-[0_14px_44px_rgba(24,24,27,0.09)]"
     >
       {/* 2D Square CSS Grid driven by this map's layoutConfig */}
       <div
@@ -252,25 +279,25 @@ export function Board2D() {
             gridColumn: `2 / span ${n}`,
             background: layoutConfig.boardTheme.centerBg,
           }}
-          className="relative flex flex-col items-center justify-between overflow-hidden p-[4%] text-center"
+          className="relative flex flex-col items-center justify-between gap-1.5 overflow-hidden p-[3.2%] text-center"
         >
           {mapTheme && (
             <>
               <img
                 src={mapTheme.backgroundPath}
                 alt={`${map.name} scenic theme`}
-                className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-[0.26] saturate-110"
+                className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-[0.22] saturate-110"
               />
               <div
                 className="pointer-events-none absolute inset-0"
                 style={{
-                  background: `radial-gradient(circle at 50% 45%, ${mapTheme.backdropTint} 0%, ${mapTheme.backdropTint} 72%, rgba(255,255,255,0.88) 100%)`,
+                  background: `radial-gradient(circle at 50% 42%, ${mapTheme.backdropTint} 0%, ${mapTheme.backdropTint} 72%, rgba(255,255,255,0.88) 100%)`,
                 }}
               />
             </>
           )}
 
-          {/* Top Center: Map Emblem + Pool */}
+          {/* Top Center: Map Emblem + Jackpot + Compact Card Decks */}
           {confettiBurstId > 0 && !reducedMotion && (
             <div
               key={confettiBurstId}
@@ -283,8 +310,8 @@ export function Board2D() {
               <span>🎉</span>
             </div>
           )}
-          <div className="relative z-10 flex flex-col items-center gap-1.5">
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-stone-300/80 bg-white/95 px-3 py-1 text-[10px] sm:text-xs font-bold uppercase tracking-wider text-stone-800 shadow-2xs">
+          <div className="relative z-10 flex w-full flex-wrap items-center justify-center gap-1.5">
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-stone-300/80 bg-white/95 px-2.5 py-0.5 text-[10px] sm:text-xs font-bold uppercase tracking-wider text-stone-800 shadow-2xs">
               <span>{map.name}</span>
               <span className="text-stone-400">·</span>
               <span style={{ color: layoutConfig.boardTheme.accentColor }}>R{gameState.turn.round}</span>
@@ -299,26 +326,21 @@ export function Board2D() {
                 </span>
               </div>
             )}
-          </div>
 
-          {/* Middle: Active Turn Pill + 2D Dice + Central Roll Dice Control */}
-          <div className="relative z-10 flex flex-col items-center gap-2.5">
-            {activePlayer && (
-              <div className="flex items-center gap-2 rounded-full border border-stone-200 bg-white/95 px-3.5 py-1.5 shadow-sm">
-                <span
-                  className="h-2.5 w-2.5 rounded-full ring-1 ring-black/15"
-                  style={{ backgroundColor: activePlayer.color }}
-                />
-                <span className="text-xs sm:text-sm font-bold text-stone-900">
-                  {activePlayer.name}
-                </span>
-                <span className="hidden sm:inline text-xs text-stone-400">·</span>
-                <span className="hidden sm:inline text-xs font-medium text-stone-600">
-                  {phaseHint}
-                </span>
+            <div className="hidden sm:inline-flex items-center gap-1 rounded-full border border-amber-300/80 bg-amber-50/95 px-2 py-0.5 text-[10px] font-bold text-amber-900 shadow-2xs">
+              <HelpCircle className="h-3 w-3 text-amber-600" />
+              <span>{map.chanceDeckName}</span>
+            </div>
+            {map.decks.includes('chest') && (
+              <div className="hidden sm:inline-flex items-center gap-1 rounded-full border border-sky-300/80 bg-sky-50/95 px-2 py-0.5 text-[10px] font-bold text-sky-900 shadow-2xs">
+                <Gift className="h-3 w-3 text-sky-600" />
+                <span>{map.chestDeckName}</span>
               </div>
             )}
+          </div>
 
+          {/* Upper-Center: Prominent 2D/3D Dice + Turn Status + Contextual Main Action */}
+          <div className="relative z-10 flex w-full max-w-[92%] flex-col items-center gap-2">
             <Dice2D
               dice={displayedDice}
               rolling={Boolean(diceAnim)}
@@ -327,6 +349,37 @@ export function Board2D() {
               doublesCount={gameState.turn.doubles}
               reducedMotion={reducedMotion}
             />
+
+            {activePlayer && (
+              <div className="flex flex-wrap items-center justify-center gap-1.5 rounded-full border border-stone-200/90 bg-white/95 px-3 py-1 shadow-xs">
+                <span
+                  className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-white ring-1 ring-black/15"
+                  style={{ backgroundColor: activePlayer.color }}
+                >
+                  <TokenIcon token={activePlayer.token} className="h-2.5 w-2.5" />
+                </span>
+                <span className="text-xs font-bold text-stone-900">
+                  {activePlayer.name}
+                </span>
+                <span className="text-[11px] font-medium text-stone-600">
+                  {gameState.turn.phase === 'GAME_OVER' ? '· Match over' : 'is playing…'}
+                </span>
+                <span className="hidden sm:inline text-[11px] text-stone-400">·</span>
+                <span className="hidden sm:inline text-[11px] font-semibold text-stone-700">
+                  {phaseHint}
+                </span>
+                {secondsLeft !== null && (
+                  <span
+                    className={`ml-0.5 inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.2 text-[10px] font-bold tabular-nums ${
+                      secondsLeft <= 10 ? 'bg-rose-100 text-rose-700' : 'bg-stone-100 text-stone-700'
+                    }`}
+                  >
+                    <Clock className="h-2.5 w-2.5" />
+                    {secondsLeft}s
+                  </span>
+                )}
+              </div>
+            )}
 
             {activePlayer && (recentRolls[activePlayer.id]?.length ?? 0) > 0 && (
               <div
@@ -341,8 +394,10 @@ export function Board2D() {
               </div>
             )}
 
+            {/* Main Contextual Action Row right below status */}
             {(() => {
               const isOnline = Boolean(room);
+              const myPlayer = isOnline && slotId ? getPlayer(gameState, slotId) : null;
               const isMySeatTurn = !isOnline || activePlayer?.id === slotId;
               const isHumanControlled = Boolean(
                 activePlayer &&
@@ -350,59 +405,240 @@ export function Board2D() {
                   !activePlayer.takenOverByBot &&
                   isMySeatTurn
               );
+              const takenOverHumans = isOnline
+                ? myPlayer && myPlayer.takenOverByBot && !myPlayer.bankrupt
+                  ? [myPlayer]
+                  : []
+                : gameState.players.filter((p) => p.takenOverByBot && !p.bankrupt);
+
+              const phase = gameState.turn.phase;
+              const currentTile = activePlayer ? map.tiles[activePlayer.position] : undefined;
+              const tilePrice = currentTile?.price ?? 0;
               const rollPending = isOnline && pendingRollTurn === gameState.turn.turnNumber;
               const canRoll =
-                isHumanControlled && !animating && !rollPending && gameState.turn.phase === 'AWAIT_ROLL';
+                isHumanControlled && !animating && !rollPending && phase === 'AWAIT_ROLL';
+              const canBuyPhase = isHumanControlled && !animating && phase === 'AWAIT_BUY_DECISION';
+              const canAffordBuy = Boolean(canBuyPhase && activePlayer && activePlayer.cash >= tilePrice);
+              const canEndTurn = isHumanControlled && !animating && phase === 'POST_ACTION';
 
-              if (gameState.turn.phase === 'AWAIT_ROLL') {
-                if (!isMySeatTurn && activePlayer) {
-                  return (
+              const jailFineOk = Boolean(
+                isHumanControlled && !animating && activePlayer && canPayJailFine(gameState, activePlayer.id)
+              );
+              const goojCard = activePlayer?.cards.find((c) => c.kind === 'gooj');
+              const canUseGooj = Boolean(
+                isHumanControlled && !animating && activePlayer?.jail.in && phase === 'AWAIT_ROLL' && goojCard
+              );
+              const fastTravelCheck = activePlayer
+                ? canFastTravel(gameState, activePlayer.id)
+                : { ok: false };
+              const showFastTravel = Boolean(isHumanControlled && !animating && fastTravelCheck.ok);
+
+              return (
+                <div className="flex flex-wrap items-center justify-center gap-1.5">
+                  {takenOverHumans.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => dispatch({ type: 'TAKE_BACK_CONTROL', playerId: p.id })}
+                      className="flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-900 shadow-xs hover:bg-amber-100"
+                    >
+                      <UserCheck className="h-3.5 w-3.5" />
+                      <span>{t('hud.takeControl')} ({p.name})</span>
+                    </button>
+                  ))}
+
+                  {animating && (
+                    <button
+                      type="button"
+                      onClick={skipAnimations}
+                      className="flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white/95 px-3 py-1.5 text-xs font-bold text-stone-800 shadow-xs hover:bg-stone-100"
+                    >
+                      <FastForward className="h-3.5 w-3.5 text-amber-600" />
+                      <span>{t('hud.skipAnim')}</span>
+                    </button>
+                  )}
+
+                  {!isMySeatTurn && activePlayer && phase !== 'GAME_OVER' && !animating && (
                     <div
                       data-testid="center-waiting-status"
                       className="rounded-xl border border-stone-200/90 bg-white/90 px-3 py-1.5 text-[11px] font-semibold text-stone-600 shadow-2xs"
                     >
                       Waiting for <strong className="text-stone-900">{activePlayer.name}</strong>…
                     </div>
-                  );
-                }
-                return (
-                  <button
-                    type="button"
-                    data-action="roll"
-                    data-testid="center-roll-btn"
-                    disabled={!canRoll}
-                    onClick={() => {
-                      if (!canRoll || rollClickLockRef.current) return;
-                      rollClickLockRef.current = true;
-                      dispatch({ type: 'ROLL' });
-                    }}
-                    className={`flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold shadow-md transition-all ${
-                      canRoll
-                        ? 'bg-stone-900 text-white hover:bg-stone-800 active:scale-[0.98]'
-                        : 'cursor-not-allowed bg-stone-200 text-stone-500 shadow-none'
-                    }`}
-                  >
-                    <Dices className="h-4 w-4 text-emerald-400" />
-                    <span>{diceAnim || rollPending ? 'Rolling…' : 'Roll Dice'}</span>
-                  </button>
-                );
-              }
-              return null;
+                  )}
+
+                  {phase === 'AWAIT_ROLL' && isMySeatTurn && (
+                    <>
+                      <button
+                        type="button"
+                        data-action="roll"
+                        data-testid="center-roll-btn"
+                        disabled={!canRoll}
+                        onClick={() => {
+                          if (!canRoll || rollClickLockRef.current) return;
+                          rollClickLockRef.current = true;
+                          dispatch({ type: 'ROLL' });
+                        }}
+                        className={`flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold shadow-md transition-all ${
+                          canRoll
+                            ? 'bg-stone-900 text-white hover:bg-stone-800 active:scale-[0.98]'
+                            : 'cursor-not-allowed bg-stone-200 text-stone-500 shadow-none'
+                        }`}
+                      >
+                        <Dices className="h-4 w-4 text-emerald-400" />
+                        <span>{diceAnim || rollPending ? 'Rolling…' : 'Roll Dice'}</span>
+                      </button>
+
+                      {activePlayer?.jail.in && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={!jailFineOk}
+                            onClick={() => dispatch({ type: 'PAY_JAIL' })}
+                            className={`flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold ${
+                              jailFineOk
+                                ? 'bg-sky-600 text-white hover:bg-sky-500 shadow-xs'
+                                : 'cursor-not-allowed bg-stone-100 text-stone-400'
+                            }`}
+                          >
+                            <span>{t('action.payJail', { fine: `${map.currency}${JAIL_FINE}` })}</span>
+                          </button>
+
+                          {goojCard && (
+                            <button
+                              type="button"
+                              disabled={!canUseGooj}
+                              onClick={() => dispatch({ type: 'USE_CARD', cardId: goojCard.id })}
+                              className={`flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold ${
+                                canUseGooj
+                                  ? 'bg-emerald-600 text-white hover:bg-emerald-500 shadow-xs'
+                                  : 'cursor-not-allowed bg-stone-100 text-stone-400'
+                              }`}
+                            >
+                              <KeyRound className="h-3.5 w-3.5" />
+                              <span>{t('action.useCard')}</span>
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </>
+                  )}
+
+                  {phase === 'AWAIT_BUY_DECISION' && currentTile && isMySeatTurn && (
+                    <>
+                      <button
+                        type="button"
+                        data-action="buy"
+                        disabled={!canAffordBuy}
+                        onClick={() => dispatch({ type: 'BUY' })}
+                        className={`flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold shadow-sm ${
+                          canAffordBuy
+                            ? 'bg-emerald-600 text-white hover:bg-emerald-500'
+                            : 'cursor-not-allowed bg-stone-200 text-stone-500'
+                        }`}
+                      >
+                        <ShoppingBag className="h-4 w-4" />
+                        <span>{t('action.buy', { price: `${map.currency}${tilePrice}` })}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        data-action="decline"
+                        disabled={!canBuyPhase}
+                        onClick={() => dispatch({ type: 'DECLINE' })}
+                        className={`flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-semibold ${
+                          canBuyPhase
+                            ? 'border-stone-200 bg-white text-stone-700 hover:bg-stone-50 shadow-2xs'
+                            : 'cursor-not-allowed bg-stone-100 text-stone-400'
+                        }`}
+                      >
+                        <X className="h-3.5 w-3.5" />
+                        <span>{gameState.config.houseRules.auctions ? 'Auction' : t('action.decline')}</span>
+                      </button>
+                    </>
+                  )}
+
+                  {phase === 'POST_ACTION' && isMySeatTurn && (
+                    <button
+                      type="button"
+                      data-action="end-turn"
+                      disabled={!canEndTurn}
+                      onClick={() => dispatch({ type: 'END_TURN' })}
+                      className={`flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold shadow-sm ${
+                        canEndTurn
+                          ? 'bg-emerald-600 text-white hover:bg-emerald-500'
+                          : 'cursor-not-allowed bg-stone-200 text-stone-500'
+                      }`}
+                    >
+                      <Check className="h-4 w-4" />
+                      <span>{t('action.endTurn')}</span>
+                    </button>
+                  )}
+
+                  {showFastTravel && (
+                    <button
+                      type="button"
+                      onClick={() => openModal('fastTravel')}
+                      className="flex items-center gap-1 rounded-xl bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-500 shadow-xs"
+                    >
+                      <TrainFront className="h-3.5 w-3.5" />
+                      <span>{t('action.fastTravel')}</span>
+                    </button>
+                  )}
+                </div>
+              );
             })()}
           </div>
 
-          {/* Bottom Center: Decorative Deck Stacks */}
-          <div className="relative z-10 flex items-center justify-center gap-3 sm:gap-5">
-            <div className="flex items-center gap-1.5 rounded-xl border border-amber-300/90 bg-amber-50/95 px-2.5 py-1.5 text-[10px] sm:text-xs font-bold text-amber-900 shadow-2xs">
-              <HelpCircle className="h-3.5 w-3.5 text-amber-600" />
-              <span>{map.chanceDeckName}</span>
+          {/* Lower-Center: Compact Centered Auto-Scrolling Game Log */}
+          <div
+            data-testid="activity-log-panel"
+            className="relative z-10 flex w-full max-w-[92%] min-h-[64px] max-h-[30%] flex-1 flex-col overflow-hidden rounded-xl border border-stone-200/80 bg-white/88 shadow-2xs backdrop-blur-2xs"
+          >
+            <div
+              ref={centerLogRef}
+              className="flex-1 space-y-1 overflow-y-auto px-3 py-2 text-left text-[11px] kmit-scroll"
+            >
+              {(() => {
+                const visibleLog = gameState.log.slice(-30);
+                const len = visibleLog.length;
+                if (len === 0) {
+                  return (
+                    <p className="py-2 text-center text-[11px] text-stone-400">
+                      Waiting for first roll…
+                    </p>
+                  );
+                }
+                return visibleLog.map((entry, idx) => {
+                  const distFromEnd = len - 1 - idx;
+                  const fadeClass =
+                    distFromEnd <= 2
+                      ? 'opacity-100'
+                      : distFromEnd <= 5
+                        ? 'opacity-80'
+                        : 'opacity-55 hover:opacity-100 transition-opacity';
+                  const actor = getPlayer(gameState, entry.from) ?? getPlayer(gameState, entry.to);
+                  return (
+                    <div
+                      key={entry.id}
+                      data-testid="activity-log-entry"
+                      className={`flex items-baseline gap-1.5 leading-snug ${fadeClass}`}
+                    >
+                      {actor && (
+                        <span
+                          className="h-1.5 w-1.5 shrink-0 translate-y-[-1px] rounded-full ring-1 ring-black/15"
+                          style={{ backgroundColor: actor.color }}
+                        />
+                      )}
+                      <span className="shrink-0 text-[10px] font-semibold text-stone-400 tabular-nums">
+                        R{entry.round}
+                      </span>
+                      <span className="min-w-0 text-stone-700">{entry.message}</span>
+                    </div>
+                  );
+                });
+              })()}
             </div>
-            {map.decks.includes('chest') && (
-              <div className="flex items-center gap-1.5 rounded-xl border border-sky-300/90 bg-sky-50/95 px-2.5 py-1.5 text-[10px] sm:text-xs font-bold text-sky-900 shadow-2xs">
-                <Gift className="h-3.5 w-3.5 text-sky-600" />
-                <span>{map.chestDeckName}</span>
-              </div>
-            )}
           </div>
         </div>
       </div>

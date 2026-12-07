@@ -7,6 +7,7 @@ import {
   Flame,
   HelpCircle,
   Home,
+  Link2,
   LogOut,
   MessageCircle,
   PanelRightOpen,
@@ -14,6 +15,8 @@ import {
   ShieldAlert,
   Sparkles,
   Sun,
+  Volume2,
+  VolumeX,
   Wifi,
   WifiOff,
   X,
@@ -24,6 +27,7 @@ import { getGroupById, getPlayer } from '../engine/selectors';
 import { KMIT_MAP_ID, KMIT_THEME_META } from '../kmit/kmitTheme';
 import { IPL_MAP_ID } from '../ipl/iplTheme';
 import { FALLBACK_IMAGE_PATH, getMapTheme } from '../mapThemes';
+import { buildInviteUrl } from '../network/roomCode';
 import { t } from '../services/strings';
 import { useGameStore } from '../store/gameStore';
 import { useRoomStore } from '../store/roomStore';
@@ -50,6 +54,8 @@ export function Hud({ secondsLeft, totalSeconds, debugMode }: HudProps) {
   const copyRoomCode = useRoomStore((s) => s.copyRoomCode);
   const copiedCode = useRoomStore((s) => s.copiedCode);
   const openModal = useUiStore((s) => s.openModal);
+  const settings = useUiStore((s) => s.settings);
+  const updateSettings = useUiStore((s) => s.updateSettings);
   const hoveredTileIndex = useUiStore((s) => s.hoveredTileIndex);
   const botThinkingText = useUiStore((s) => s.botThinkingText);
   const toasts = useUiStore((s) => s.toasts);
@@ -58,6 +64,15 @@ export function Hud({ secondsLeft, totalSeconds, debugMode }: HudProps) {
 
   const [mobilePanelOpen, setMobilePanelOpen] = useState(false);
   const [mobileChatOpen, setMobileChatOpen] = useState(false);
+  const [copiedInvite, setCopiedInvite] = useState(false);
+
+  const handleCopyInvite = () => {
+    if (!room) return;
+    const url = buildInviteUrl(room.code);
+    navigator.clipboard?.writeText(url).catch(() => {});
+    setCopiedInvite(true);
+    window.setTimeout(() => setCopiedInvite(false), 1800);
+  };
 
   if (!gameState) return null;
   const map = getMapById(gameState.map);
@@ -118,8 +133,8 @@ export function Hud({ secondsLeft, totalSeconds, debugMode }: HudProps) {
         {ariaAnnouncement}
       </div>
 
-      {/* Top Navigation Bar */}
-      <header className="relative z-10 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-stone-200/80 bg-white/92 px-3 py-1.5 backdrop-blur-sm">
+      {/* Mobile Top Navigation Bar (Desktop integrates header into Left Sidebar for full 100vh board) */}
+      <header className="relative z-10 flex lg:hidden shrink-0 flex-wrap items-center justify-between gap-2 border-b border-stone-200/80 bg-white/92 px-3 py-1.5 backdrop-blur-sm">
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -374,28 +389,179 @@ export function Hud({ secondsLeft, totalSeconds, debugMode }: HudProps) {
         </div>
       </header>
 
-      {/* Main Responsive Arena */}
-      <main className="relative z-10 flex-1 min-h-0 overflow-y-auto lg:overflow-hidden p-2 lg:px-3 lg:py-2 kmit-scroll">
-        <div className="mx-auto flex h-full max-w-[1520px] flex-col gap-2.5 lg:grid lg:grid-cols-[248px_minmax(0,1fr)_280px] lg:items-center lg:gap-3">
+      {/* Main Responsive 3-Column Table Arena (100vh full-viewport on desktop) */}
+      <main className="relative z-10 flex-1 min-h-0 overflow-y-auto lg:overflow-hidden p-2 lg:p-2.5 kmit-scroll">
+        <div className="mx-auto flex h-full w-full max-w-[1680px] flex-col gap-2.5 lg:grid lg:grid-cols-[minmax(230px,21%)_minmax(0,56%)_minmax(265px,23%)] lg:items-stretch lg:gap-3">
           {/* Mobile Compact Standings Strip */}
           <div className="lg:hidden">
             <Leaderboard compact />
           </div>
 
-          {/* Desktop Left Column: Standings */}
-          <div className="hidden lg:block self-start">
+          {/* Desktop Left Column (~21%): Game Header / Room Share / Controls + Always-Visible Chat */}
+          <div className="hidden lg:flex h-full min-h-0 flex-col gap-2.5">
+            <section
+              aria-label="Game header and room controls"
+              className="hud-panel shrink-0 rounded-2xl border border-stone-200/90 bg-white/95 p-3 shadow-xs"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleExit}
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border border-stone-200 bg-white text-stone-700 hover:bg-stone-50"
+                    title={room ? 'Leave active match and return to Lobby' : 'Return to Lobby'}
+                    aria-label="Return to Lobby"
+                  >
+                    <Home className="h-3.5 w-3.5" />
+                  </button>
+                  <div className="min-w-0 leading-tight">
+                    <div className="truncate text-sm font-extrabold tracking-tight text-stone-900">
+                      {map.shortName}
+                    </div>
+                    <div className="text-[11px] font-semibold text-stone-500 tabular-nums">
+                      {gameState.config.houseRules.roundLimit
+                        ? t('hud.roundLimit', {
+                            round: gameState.turn.round,
+                            limit: gameState.config.houseRules.roundLimit,
+                          })
+                        : t('hud.round', { round: gameState.turn.round })}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Audio Mute / Rules / Settings Icons */}
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => updateSettings({ muted: !settings.muted })}
+                    className={`flex h-7 w-7 items-center justify-center rounded-xl border transition-colors ${
+                      settings.muted
+                        ? 'border-rose-200 bg-rose-50 text-rose-700'
+                        : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-50'
+                    }`}
+                    title={settings.muted ? 'Unmute audio' : 'Mute audio'}
+                    aria-label={settings.muted ? 'Unmute audio' : 'Mute audio'}
+                  >
+                    {settings.muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openModal('howToPlay')}
+                    className="flex h-7 w-7 items-center justify-center rounded-xl border border-stone-200 bg-white text-stone-700 hover:bg-stone-50"
+                    title="How to Play / Map Rules"
+                    aria-label="Rules"
+                  >
+                    <HelpCircle className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openModal('settings')}
+                    className="flex h-7 w-7 items-center justify-center rounded-xl border border-stone-200 bg-white text-stone-700 hover:bg-stone-50"
+                    title="Room & Audio Settings"
+                    aria-label="Settings"
+                  >
+                    <Settings className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Room Code & Invite Link Share Row */}
+              {room && (
+                <div className="mt-2.5 flex items-center gap-1.5 border-t border-stone-100 pt-2">
+                  <button
+                    type="button"
+                    onClick={copyRoomCode}
+                    className="flex min-w-0 flex-1 items-center justify-between gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100"
+                    title="Copy room code"
+                  >
+                    <span className="flex items-center gap-1.5 truncate">
+                      {connectionStatus === 'connected' ? (
+                        <Wifi className="h-3 w-3 shrink-0 text-emerald-600" />
+                      ) : (
+                        <WifiOff className="h-3 w-3 shrink-0 text-rose-500" />
+                      )}
+                      <span className="tracking-wider">{room.code}</span>
+                    </span>
+                    {copiedCode ? <Check className="h-3 w-3 shrink-0" /> : <Copy className="h-3 w-3 shrink-0 opacity-70" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCopyInvite}
+                    className="flex shrink-0 items-center gap-1 rounded-xl border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-[11px] font-semibold text-stone-700 hover:bg-stone-100"
+                    title="Copy invite link"
+                  >
+                    {copiedInvite ? <Check className="h-3 w-3 text-emerald-600" /> : <Link2 className="h-3 w-3" />}
+                    <span>{copiedInvite ? 'Copied' : 'Link'}</span>
+                  </button>
+                </div>
+              )}
+
+              {/* Active Modifiers & Hovered Tile Preview */}
+              {(gameState.map === KMIT_MAP_ID ||
+                gameState.map === IPL_MAP_ID ||
+                gameState.modifiers.length > 0 ||
+                hoveredTile) && (
+                <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-stone-100 pt-2">
+                  {gameState.map === KMIT_MAP_ID && gameState.kmitChaos?.rentMultiplier && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-bold text-violet-900">
+                      <Flame className="h-2.5 w-2.5 text-violet-600" />
+                      {gameState.kmitChaos.rentMultiplier.label} ×{gameState.kmitChaos.rentMultiplier.factor} ({gameState.kmitChaos.rentMultiplier.roundsLeft}r)
+                    </span>
+                  )}
+                  {gameState.map === IPL_MAP_ID && gameState.iplState?.matchdayBanner && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                      <Sparkles className="h-2.5 w-2.5 text-amber-600" />
+                      {gameState.iplState.matchdayBanner.label} ×{gameState.iplState.matchdayBanner.multiplier} ({gameState.iplState.matchdayBanner.roundsLeft}r)
+                    </span>
+                  )}
+                  {gameState.modifiers.slice(0, 2).map((mod) => (
+                    <span
+                      key={mod.id}
+                      className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-semibold text-stone-700"
+                    >
+                      {mod.kind.replace('_', ' ')}
+                    </span>
+                  ))}
+                  {hoveredTile && (
+                    <div className="flex w-full items-center gap-1.5 truncate text-[11px] text-stone-600">
+                      {hoveredGroup && (
+                        <span
+                          className="h-2 w-2 shrink-0 rounded-sm"
+                          style={{ backgroundColor: hoveredGroup.color }}
+                        />
+                      )}
+                      <span className="truncate font-bold text-stone-900">{hoveredTile.name}</span>
+                      {hoveredTile.price !== undefined && (
+                        <span className="shrink-0 font-semibold tabular-nums">
+                          {map.currency}{hoveredTile.price}
+                        </span>
+                      )}
+                      {hoveredOwner && (
+                        <span className="shrink-0 truncate text-stone-500">· {hoveredOwner.name}</span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+
+            {/* Bottom: Always-Visible Table Chat Pinned to Bottom */}
+            <div className="flex min-h-0 flex-1 flex-col">
+              <GameChat alwaysOpen />
+            </div>
+          </div>
+
+          {/* Center Stage (~56%): Square Game Board Always 100% Visible Without Clipping */}
+          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 lg:h-full">
+            <Board2D secondsLeft={secondsLeft} />
+            <div className="w-full lg:hidden">
+              <ActionBar secondsLeft={secondsLeft} totalSeconds={totalSeconds} />
+            </div>
+          </div>
+
+          {/* Desktop Right Column (~23%): Players List Top -> Quick Controls Middle -> My Properties Bottom */}
+          <div className="hidden lg:flex h-full min-h-0 flex-col gap-2.5">
             <Leaderboard />
-            <GameChat />
-          </div>
-
-          {/* Center Column: Maximized 2D Monopoly Board + Compact Action Bar */}
-          <div className="relative flex flex-col items-center justify-center gap-2 min-h-0">
-            <Board2D />
-            <ActionBar secondsLeft={secondsLeft} totalSeconds={totalSeconds} />
-          </div>
-
-          {/* Desktop Right Column: Activity / Properties / Overview */}
-          <div className="hidden lg:block h-full self-start">
             <RightPanel />
           </div>
         </div>

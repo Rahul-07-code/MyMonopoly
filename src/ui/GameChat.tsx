@@ -14,10 +14,15 @@ let _localSeq = 0;
 
 interface GameChatProps {
   defaultOpen?: boolean;
+  alwaysOpen?: boolean;
   onCloseExternal?: () => void;
 }
 
-export function GameChat({ defaultOpen = false, onCloseExternal }: GameChatProps) {
+export function GameChat({
+  defaultOpen = false,
+  alwaysOpen = false,
+  onCloseExternal,
+}: GameChatProps) {
   const gameState = useGameStore((s) => s.gameState);
   const reducedMotion = useUiStore((s) => s.settings.reducedMotion);
   const room = useRoomStore((s) => s.room);
@@ -29,7 +34,8 @@ export function GameChat({ defaultOpen = false, onCloseExternal }: GameChatProps
   const sendChatTyping = useRoomStore((s) => s.sendChatTyping);
   const sendReaction = useRoomStore((s) => s.sendReaction);
 
-  const [open, setOpen] = useState(defaultOpen);
+  const [open, setOpen] = useState(defaultOpen || alwaysOpen);
+  const isChatOpen = alwaysOpen || open;
   const [localMessages, setLocalMessages] = useState<ChatMessagePayload[]>([]);
   const [draft, setDraft] = useState('');
   const [unread, setUnread] = useState(0);
@@ -54,7 +60,7 @@ export function GameChat({ defaultOpen = false, onCloseExternal }: GameChatProps
   useEffect(() => {
     const count = messages.length;
     if (count > prevCountRef.current) {
-      if (!open) {
+      if (!isChatOpen) {
         setUnread((u) => u + (count - prevCountRef.current));
       } else if (isAtBottomRef.current) {
         window.requestAnimationFrame(scrollToBottom);
@@ -63,15 +69,15 @@ export function GameChat({ defaultOpen = false, onCloseExternal }: GameChatProps
       }
     }
     prevCountRef.current = count;
-  }, [messages.length, open]);
+  }, [messages.length, isChatOpen]);
 
   useEffect(() => {
-    if (open) {
+    if (isChatOpen) {
       setUnread(0);
       setShowNewPill(false);
       window.requestAnimationFrame(scrollToBottom);
     }
-  }, [open]);
+  }, [isChatOpen]);
 
   useEffect(() => {
     return () => {
@@ -156,8 +162,11 @@ export function GameChat({ defaultOpen = false, onCloseExternal }: GameChatProps
   const typingNames = Object.values(typingPlayers);
 
   return (
-    <div className="mt-2" data-testid="game-chat">
-      {!open && (
+    <div
+      className={alwaysOpen ? 'flex min-h-0 flex-1 flex-col' : 'mt-2'}
+      data-testid="game-chat"
+    >
+      {!isChatOpen && (
         <button
           type="button"
           data-testid="chat-toggle-btn"
@@ -183,25 +192,31 @@ export function GameChat({ defaultOpen = false, onCloseExternal }: GameChatProps
         </button>
       )}
 
-      {open && (
-        <div className="relative flex flex-col overflow-hidden rounded-2xl border border-stone-200/90 bg-white shadow-xs">
+      {isChatOpen && (
+        <div
+          className={`hud-panel relative flex flex-col overflow-hidden rounded-2xl border border-stone-200/90 bg-white shadow-xs ${
+            alwaysOpen ? 'min-h-0 flex-1' : ''
+          }`}
+        >
           {/* Header */}
-          <div className="flex items-center justify-between border-b border-stone-100 px-3.5 py-2">
+          <div className="flex shrink-0 items-center justify-between border-b border-stone-100 px-3.5 py-2.5">
             <span className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-stone-700">
               <MessageCircle className="h-3.5 w-3.5 text-emerald-600" />
-              <span>Room Chat</span>
+              <span>Table Chat</span>
             </span>
-            <button
-              type="button"
-              onClick={() => {
-                if (onCloseExternal) onCloseExternal();
-                else setOpen(false);
-              }}
-              className="rounded-lg p-1 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
-              aria-label="Close chat"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
+            {!alwaysOpen && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (onCloseExternal) onCloseExternal();
+                  else setOpen(false);
+                }}
+                className="rounded-lg p-1 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
+                aria-label="Close chat"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
 
           {/* Message List */}
@@ -210,7 +225,9 @@ export function GameChat({ defaultOpen = false, onCloseExternal }: GameChatProps
             onScroll={handleListScroll}
             aria-live="polite"
             data-testid="chat-message-list"
-            className="relative flex max-h-48 min-h-[112px] flex-col gap-1.5 overflow-y-auto p-3 kmit-scroll"
+            className={`relative flex flex-col gap-1.5 overflow-y-auto p-3 kmit-scroll ${
+              alwaysOpen ? 'min-h-0 flex-1' : 'max-h-48 min-h-[112px]'
+            }`}
           >
             {messages.length === 0 ? (
               <p className="py-4 text-center text-[11px] text-stone-400">

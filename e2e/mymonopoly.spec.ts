@@ -144,17 +144,23 @@ test('G: Real multiplayer room create/join, accidental reload reconnect, Rejoin 
   await expect(guestPage.getByTestId('activity-log-panel')).toBeVisible();
 
   // Live synced multiplayer chat: Host sends message -> Guest receives it in real time
-  await hostPage.getByTestId('chat-toggle-btn').click();
+  if (!(await hostPage.getByTestId('chat-input').isVisible())) {
+    await hostPage.getByTestId('chat-toggle-btn').click();
+  }
   await hostPage.getByTestId('chat-input').fill('Hello Virat from IPL table!');
   await hostPage.getByTestId('chat-send-btn').click();
 
-  await guestPage.getByTestId('chat-toggle-btn').click();
+  if (!(await guestPage.getByTestId('chat-message-list').isVisible())) {
+    await guestPage.getByTestId('chat-toggle-btn').click();
+  }
   await expect(guestPage.getByTestId('chat-message-list')).toContainText('Hello Virat from IPL table!');
 
   // Simulate accidental reload by Guest -> chat history restored too
   await guestPage.reload();
   await expect(guestPage.getByTestId('activity-log-panel')).toBeVisible();
-  await guestPage.getByTestId('chat-toggle-btn').click();
+  if (!(await guestPage.getByTestId('chat-message-list').isVisible())) {
+    await guestPage.getByTestId('chat-toggle-btn').click();
+  }
   await expect(guestPage.getByTestId('chat-message-list')).toContainText('Hello Virat from IPL table!');
   // Disconnect & Reconnect events logged
   await expect(hostPage.getByTestId('activity-log-panel')).toContainText(/reconnected/i);
@@ -337,4 +343,59 @@ test('M: Two real browser sessions update Prometheus /metrics accurately without
     await hostCtx.close();
     await guestCtx.close();
   }
+});
+
+test('L: Desktop 3-column layout renders 100vh without clipping, keeps chat & properties visible, and preserves square board', async ({ page }) => {
+  const q = attachQualityListeners(page);
+  for (const vp of [
+    { width: 1280, height: 800 },
+    { width: 1440, height: 900 },
+  ]) {
+    await page.setViewportSize(vp);
+    await page.goto('/?autostart=1&map=metros&seed=4242');
+
+    // Full-viewport 100vh with zero scrolling
+    const layoutMetrics = await page.evaluate(() => {
+      const board = document.querySelector('[data-map-id="metros"]') as HTMLElement | null;
+      const rect = board?.getBoundingClientRect();
+      return {
+        scrollHeight: document.documentElement.scrollHeight,
+        innerHeight: window.innerHeight,
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+        boardRect: rect
+          ? {
+              left: rect.left,
+              right: rect.right,
+              top: rect.top,
+              bottom: rect.bottom,
+              width: rect.width,
+              height: rect.height,
+            }
+          : null,
+      };
+    });
+
+    expect(layoutMetrics.scrollHeight).toBeLessThanOrEqual(layoutMetrics.innerHeight + 2);
+    expect(layoutMetrics.scrollWidth).toBeLessThanOrEqual(layoutMetrics.innerWidth + 2);
+    expect(layoutMetrics.boardRect).not.toBeNull();
+    const br = layoutMetrics.boardRect!;
+    expect(Math.abs(br.width - br.height)).toBeLessThanOrEqual(2);
+    expect(br.top).toBeGreaterThanOrEqual(0);
+    expect(br.bottom).toBeLessThanOrEqual(layoutMetrics.innerHeight + 1);
+    expect(br.left).toBeGreaterThanOrEqual(0);
+    expect(br.right).toBeLessThanOrEqual(layoutMetrics.innerWidth + 1);
+
+    // Left sidebar always-open chat + Right sidebar Create Trade & My Properties + Center Hub visible simultaneously
+    await expect(page.getByTestId('chat-input')).toBeVisible();
+    await expect(page.getByTestId('chat-message-list')).toBeVisible();
+    await expect(page.getByTestId('rightpanel-trade-btn')).toBeVisible();
+    await expect(page.getByLabel('My Properties')).toBeVisible();
+    await expect(page.getByTestId('center-roll-btn')).toBeVisible();
+    await expect(page.getByTestId('activity-log-panel')).toBeVisible();
+  }
+
+  expect(q.consoleErrors).toEqual([]);
+  expect(q.pageErrors).toEqual([]);
+  expect(q.failedRequests).toEqual([]);
 });

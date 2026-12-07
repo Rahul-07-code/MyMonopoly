@@ -55,16 +55,16 @@ function DieFace({
         transform,
         willChange: rolling ? 'transform' : 'auto',
       }}
-      className={`grid h-10 w-10 sm:h-11 sm:w-11 grid-cols-3 grid-rows-3 gap-0.5 rounded-xl border bg-white p-1.5 shadow-sm ${
+      className={`grid h-12 w-12 sm:h-14 sm:w-14 grid-cols-3 grid-rows-3 gap-0.5 rounded-xl border bg-gradient-to-br from-white via-[#FAF9F6] to-stone-200/85 p-2 shadow-[0_6px_14px_rgba(24,24,27,0.16),inset_0_1px_0_rgba(255,255,255,0.95),inset_0_-3px_0_rgba(214,211,209,0.75)] ${
         rolling
-          ? 'border-amber-400 shadow-md ring-2 ring-amber-300/40'
-          : 'border-stone-300 transition-transform duration-150'
+          ? 'border-amber-400 shadow-[0_10px_22px_rgba(245,158,11,0.28),inset_0_1px_0_rgba(255,255,255,0.95)] ring-2 ring-amber-300/45'
+          : 'border-stone-300/90 transition-transform duration-150'
       }`}
     >
       {Array.from({ length: 9 }, (_, i) => (
         <div key={i} className="flex items-center justify-center">
           {pips.includes(i) && (
-            <span className="h-1.5 w-1.5 sm:h-2 sm:w-2 rounded-full bg-stone-800" />
+            <span className="h-2 w-2 sm:h-2.5 sm:w-2.5 rounded-full bg-stone-800 shadow-[inset_0_1px_1.5px_rgba(0,0,0,0.7),0_1px_0_rgba(255,255,255,0.6)]" />
           )}
         </div>
       ))}

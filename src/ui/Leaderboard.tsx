@@ -140,7 +140,7 @@ export function Leaderboard({ compact = false }: { compact?: boolean }) {
         </span>
       </div>
 
-      <div className="flex max-h-[62vh] flex-col divide-y divide-stone-100 overflow-y-auto kmit-scroll">
+      <div className="flex max-h-[38vh] flex-col divide-y divide-stone-100 overflow-y-auto kmit-scroll">
         {ranked.map(({ player, worth, ownedCount }, rankIdx) => {
           const isTurn = gameState.turn.player === player.id && !player.bankrupt;
           const isYou = Boolean(room && slotId === player.id);
@@ -152,15 +152,15 @@ export function Leaderboard({ compact = false }: { compact?: boolean }) {
               key={player.id}
               type="button"
               onClick={() => openPortfolio(player.id)}
-              className={`relative flex w-full flex-col gap-1 px-4 py-3 text-left transition-colors hover:bg-stone-50 ${
-                isTurn ? 'bg-amber-50/50' : ''
+              className={`relative flex w-full flex-col gap-0.5 px-3.5 py-2.5 text-left transition-colors hover:bg-stone-50 ${
+                isTurn ? 'bg-amber-50/75 ring-1 ring-inset ring-amber-300/80' : ''
               } ${player.bankrupt ? 'opacity-50' : ''}`}
               title={`Inspect ${player.name}'s portfolio`}
             >
               {isTurn && (
                 <span
                   aria-hidden="true"
-                  className="absolute inset-y-2 left-0 w-1 rounded-r-full"
+                  className="absolute inset-y-1.5 left-0 w-1 rounded-r-full"
                   style={{ backgroundColor: player.color }}
                 />
               )}
@@ -171,10 +171,12 @@ export function Leaderboard({ compact = false }: { compact?: boolean }) {
                     #{rankIdx + 1}
                   </span>
                   <span
-                    className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-white shadow-2xs"
+                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-white shadow-2xs ${
+                      isTurn ? 'ring-2 ring-amber-400 ring-offset-1' : ''
+                    }`}
                     style={{ backgroundColor: player.color }}
                   >
-                    <TokenIcon token={player.token} className="h-3 w-3" />
+                    <TokenIcon token={player.token} className="h-3.5 w-3.5" />
                   </span>
                   <span className="truncate text-xs font-bold text-stone-900">
                     {player.name}
@@ -187,6 +189,15 @@ export function Leaderboard({ compact = false }: { compact?: boolean }) {
                 </div>
 
                 <div className="flex shrink-0 items-center gap-1">
+                  {isTurn && (
+                    <span
+                      className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] font-extrabold uppercase text-amber-800"
+                      title="Current turn"
+                    >
+                      <Crown className="h-2.5 w-2.5 text-amber-600" />
+                      <span>Turn</span>
+                    </span>
+                  )}
                   {player.kind === 'bot' && (
                     <span className="rounded bg-stone-100 px-1.5 py-0.5 text-[9px] font-bold uppercase text-stone-500">
                       Bot
