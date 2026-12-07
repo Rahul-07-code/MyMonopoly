@@ -393,6 +393,52 @@ test('L: Desktop 3-column layout renders 100vh without clipping, keeps chat & pr
     await expect(page.getByLabel('My Properties')).toBeVisible();
     await expect(page.getByTestId('center-roll-btn')).toBeVisible();
     await expect(page.getByTestId('activity-log-panel')).toBeVisible();
+
+    // Verify all 4 corners + 4 sides sit 100% inside viewport without clipping, and tile artwork is unobstructed & bold
+    const geometryCheck = await page.evaluate(() => {
+      const tileIds = [0, 5, 10, 15, 20, 25, 30, 35];
+      const cornerClipped = tileIds.some((id) => {
+        const el = document.querySelector(`[data-testid="board-tile-${id}"]`);
+        if (!el) return true;
+        const r = el.getBoundingClientRect();
+        return r.top < 0 || r.left < 0 || r.bottom > window.innerHeight + 1 || r.right > window.innerWidth + 1;
+      });
+      const propTile = document.querySelector('[data-testid="board-tile-1"]');
+      const img = propTile?.querySelector('img') ?? null;
+      const nameSpan = propTile?.querySelector('span[title]') ?? null;
+      const imgOpacity = img ? getComputedStyle(img).opacity : '0';
+      const imgRect = img?.getBoundingClientRect();
+      const nameRect = nameSpan?.getBoundingClientRect();
+      const nameWeight = nameSpan ? Number(getComputedStyle(nameSpan).fontWeight) : 0;
+      const overlaps = Boolean(
+        imgRect &&
+          nameRect &&
+          !(
+            nameRect.bottom <= imgRect.top + 1 ||
+            nameRect.top >= imgRect.bottom - 1 ||
+            nameRect.right <= imgRect.left + 1 ||
+            nameRect.left >= imgRect.right - 1
+          )
+      );
+      return { cornerClipped, imgOpacity, nameWeight, overlaps };
+    });
+
+    expect(geometryCheck.cornerClipped).toBe(false);
+    expect(Number(geometryCheck.imgOpacity)).toBeGreaterThanOrEqual(0.95);
+    expect(geometryCheck.nameWeight).toBeGreaterThanOrEqual(800);
+    expect(geometryCheck.overlaps).toBe(false);
+
+    // Trigger dice roll and confirm board height stays strictly locked (no elongation/shift)
+    await page.getByTestId('center-roll-btn').click();
+    await expect(page.getByTestId('activity-log-panel')).toContainText(/rolled/i);
+    const afterRollRect = await page.evaluate(() => {
+      const board = document.querySelector('[data-map-id="metros"]') as HTMLElement | null;
+      const r = board?.getBoundingClientRect();
+      return r ? { width: r.width, height: r.height } : null;
+    });
+    expect(afterRollRect).not.toBeNull();
+    expect(Math.abs(afterRollRect!.height - br.height)).toBeLessThanOrEqual(1);
+    expect(Math.abs(afterRollRect!.width - afterRollRect!.height)).toBeLessThanOrEqual(2);
   }
 
   expect(q.consoleErrors).toEqual([]);

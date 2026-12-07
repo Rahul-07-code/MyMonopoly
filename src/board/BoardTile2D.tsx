@@ -99,25 +99,24 @@ export function BoardTile2D({
 
   const hasColorBand = !isCorner && tile.kind === 'property' && Boolean(group);
   const isRotatedSide = !isCorner && (side === 1 || side === 3);
+  const isTopEdge = !isCorner && side === 2;
   const sideRatio = Math.max(1, layoutConfig.cornerRatio / Math.max(0.5, layoutConfig.edgeTileRatio));
 
-  // Inner edge color bar faces board center; outer edge carries price tag cleanly
-  const outerFlexClass = isRotatedSide
-    ? 'flex-col'
-    : side === 2
-      ? 'flex-col-reverse'
-      : 'flex-col';
-
-  const bandBorderClass = isRotatedSide ? 'border-b' : side === 2 ? 'border-t' : 'border-b';
+  // Inner edge color bar faces board center; outer edge carries price tag cleanly.
+  // Top row (side === 2) reverses stack so Center->Outer order moves strictly upward.
+  const outerFlexClass = isTopEdge ? 'flex-col-reverse' : 'flex-col';
+  const bandBorderClass = isTopEdge ? 'border-t' : 'border-b';
+  const dividerClass = isTopEdge ? 'border-t' : 'border-b';
+  const priceDividerClass = isTopEdge ? 'border-b' : 'border-t';
 
   // Compute safe non-breaking word scaling for long single-word city names (e.g. Visakhapatnam, Bhubaneswar)
   const words = tile.name.split(/\s+/);
   const maxWordLen = Math.max(...words.map((w) => w.length));
   const longWordFactor =
-    !isCorner && maxWordLen >= 12
-      ? 0.72
+    !isCorner && maxWordLen >= 13
+      ? 0.7
       : !isCorner && maxWordLen >= 10
-        ? 0.80
+        ? 0.8
         : !isCorner && maxWordLen >= 8
           ? 0.88
           : 1;
@@ -138,24 +137,24 @@ export function BoardTile2D({
       }
       className={`flex ${outerFlexClass} ${isRotatedSide ? '' : 'h-full w-full'} items-stretch overflow-hidden`}
     >
-      {/* Clear Owner Color Strip on outer edge of owned purchasable tiles */}
+      {/* Clear Owner Color Strip strictly on very outer edge of owned purchasable tiles */}
       {owner && (
         <span
           data-testid={`tile-owner-bar-${tile.index}`}
           style={{ backgroundColor: owner.color }}
           className={`pointer-events-none absolute inset-x-0 z-20 h-[3px] ${
-            !isRotatedSide && side === 2 ? 'top-0' : 'bottom-0'
+            isTopEdge ? 'top-0' : 'bottom-0'
           }`}
           title={`Owned by ${owner.name}`}
         />
       )}
 
-      {/* Property color group strip facing board center */}
+      {/* 1. Property color group strip facing board center */}
       {hasColorBand && group && (
         <div
           className={`relative z-10 flex shrink-0 items-center justify-center ${bandBorderClass}`}
           style={{
-            height: `${bandPct}%`,
+            height: `${Math.min(18, bandPct)}%`,
             width: '100%',
             backgroundColor: group.color,
             borderColor: layoutConfig.boardTheme.borderColor,
@@ -165,37 +164,19 @@ export function BoardTile2D({
         </div>
       )}
 
-      {/* Interior Tile Content — Name near inner/middle, Price strictly on outer edge */}
+      {/* 2. Dedicated Solid Name Strip — NO image behind text, boldest legible font */}
       <div
-        className={`relative flex min-h-0 min-w-0 flex-1 ${
-          !isRotatedSide && side === 2 ? 'flex-col-reverse' : 'flex-col'
-        } items-center justify-between overflow-hidden px-[4.5%] py-[5%]`}
+        style={{
+          backgroundColor: baseBg,
+          borderColor: layoutConfig.boardTheme.borderColor,
+        }}
+        className={`relative z-10 flex shrink-0 items-center justify-center px-[4%] py-[3.5%] ${
+          visual ? dividerClass : 'pt-[6%]'
+        }`}
       >
-        {/* Subtle cropped landmark photo backdrop inside purchasable spaces */}
-        {visual && !isMortgaged && (
-          <>
-            <img
-              src={visual.imagePath}
-              alt=""
-              aria-hidden="true"
-              loading="lazy"
-              decoding="async"
-              onError={(e) => {
-                if (e.currentTarget.src !== visual.fallbackPath) {
-                  e.currentTarget.src = visual.fallbackPath;
-                }
-              }}
-              style={{ objectPosition: visual.objectPosition ?? 'center' }}
-              className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-[0.26] transition-opacity duration-200 group-hover:opacity-[0.42]"
-            />
-            <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/75 via-white/35 to-white/80" />
-          </>
-        )}
-
-        {/* High-contrast property name pill so text never mixes with colors or photos */}
         <span
           style={{
-            fontSize: `calc(var(--tile-font-scale, 1) * ${1.12 * longWordFactor}cqw)`,
+            fontSize: `calc(var(--tile-font-scale, 1) * ${1.26 * longWordFactor}cqw)`,
             wordBreak: 'normal',
             overflowWrap: 'normal',
             hyphens: 'none',
@@ -203,69 +184,83 @@ export function BoardTile2D({
             display: '-webkit-box',
             WebkitBoxOrient: 'vertical',
           }}
-          className={`relative z-10 w-full overflow-hidden rounded-[3px] px-[2px] py-[1px] font-extrabold tracking-[-0.015em] leading-[1.1] ${
-            visual && !isMortgaged
-              ? 'bg-white/92 text-stone-950 shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
-              : 'text-stone-900'
-          }`}
+          className="w-full overflow-hidden text-center font-black tracking-tight text-black leading-[1.06]"
           title={tile.name}
         >
           {tile.name}
         </span>
+      </div>
 
-        {/* Mid Icon for Non-Property Special Tiles (with humorous KMIT Campus Icons) */}
-        {tile.kind === 'transport' && (
-          <span className="relative z-10 rounded-full bg-white/90 p-[2px] shadow-2xs">
-            <Train className="h-[1.5cqw] w-[1.5cqw] min-h-[10px] min-w-[10px] text-stone-700 shrink-0" />
-          </span>
+      {/* 3. Dedicated Unobstructed Image / Icon Container */}
+      <div className="relative flex min-h-0 flex-1 w-full items-center justify-center overflow-hidden">
+        {visual ? (
+          <img
+            src={visual.imagePath}
+            alt={tile.name}
+            loading="lazy"
+            decoding="async"
+            onError={(e) => {
+              if (e.currentTarget.src !== visual.fallbackPath) {
+                e.currentTarget.src = visual.fallbackPath;
+              }
+            }}
+            style={{ objectPosition: visual.objectPosition ?? 'center' }}
+            className={`h-full w-full object-cover transition-transform duration-200 group-hover:scale-105 ${
+              isMortgaged ? 'opacity-40 grayscale' : 'opacity-100'
+            }`}
+          />
+        ) : (
+          <div className="flex h-full w-full items-center justify-center px-[4%]">
+            {map.id === KMIT_MAP_ID && tile.flags?.includes('kmit_space:notice_board') && (
+              <ClipboardList className="h-[2cqw] w-[2cqw] min-h-[12px] min-w-[12px] text-violet-600 shrink-0" />
+            )}
+            {map.id === KMIT_MAP_ID && tile.flags?.includes('kmit_space:campus_chaos') && (
+              <Flame className="h-[2cqw] w-[2cqw] min-h-[12px] min-w-[12px] text-rose-600 shrink-0" />
+            )}
+            {map.id === KMIT_MAP_ID && tile.flags?.includes('kmit_space:surprise_internal') && (
+              <AlertTriangle className="h-[2cqw] w-[2cqw] min-h-[12px] min-w-[12px] text-rose-600 shrink-0" />
+            )}
+            {map.id === KMIT_MAP_ID && tile.flags?.includes('kmit_space:lucky_escape') && (
+              <ShieldCheck className="h-[2cqw] w-[2cqw] min-h-[12px] min-w-[12px] text-emerald-600 shrink-0" />
+            )}
+            {map.id === KMIT_MAP_ID && tile.flags?.includes('kmit_space:lab_trouble') && (
+              <Cpu className="h-[2cqw] w-[2cqw] min-h-[12px] min-w-[12px] text-amber-600 shrink-0" />
+            )}
+            {map.id === KMIT_MAP_ID &&
+              (tile.flags?.includes('kmit_space:attendance_shortage') ||
+                tile.flags?.includes('kmit_space:admin_office') ||
+                tile.flags?.includes('kmit_space:assignment_deadline')) && (
+                <Sparkles className="h-[2cqw] w-[2cqw] min-h-[12px] min-w-[12px] text-violet-600 shrink-0" />
+              )}
+            {map.id === KMIT_MAP_ID && tile.flags?.includes('kmit_canteen') && (
+              <Coffee className="h-[1.7cqw] w-[1.7cqw] min-h-[10px] min-w-[10px] text-amber-700 shrink-0" />
+            )}
+            {map.id !== KMIT_MAP_ID && tile.kind === 'card' && tile.deck === 'chance' && (
+              <HelpCircle className="h-[2.1cqw] w-[2.1cqw] min-h-[13px] min-w-[13px] text-amber-600 shrink-0" />
+            )}
+            {map.id !== KMIT_MAP_ID && tile.kind === 'card' && tile.deck === 'chest' && (
+              <Gift className="h-[2.1cqw] w-[2.1cqw] min-h-[13px] min-w-[13px] text-sky-600 shrink-0" />
+            )}
+            {map.id !== KMIT_MAP_ID && tile.kind === 'tax' && (
+              <Receipt className="h-[2cqw] w-[2cqw] min-h-[12px] min-w-[12px] text-rose-600 shrink-0" />
+            )}
+            {map.id !== KMIT_MAP_ID && tile.kind === 'hack' && (
+              <Cpu className="h-[2cqw] w-[2cqw] min-h-[12px] min-w-[12px] text-fuchsia-600 shrink-0" />
+            )}
+          </div>
         )}
-        {tile.kind === 'utility' && (
-          <span className="relative z-10 rounded-full bg-white/90 p-[2px] shadow-2xs">
-            <Zap className="h-[1.5cqw] w-[1.5cqw] min-h-[10px] min-w-[10px] text-amber-600 shrink-0" />
-          </span>
-        )}
-        {map.id === KMIT_MAP_ID && tile.flags?.includes('kmit_space:notice_board') && (
-          <ClipboardList className="relative z-10 h-[1.7cqw] w-[1.7cqw] min-h-[12px] min-w-[12px] text-violet-600 shrink-0" />
-        )}
-        {map.id === KMIT_MAP_ID && tile.flags?.includes('kmit_space:campus_chaos') && (
-          <Flame className="relative z-10 h-[1.7cqw] w-[1.7cqw] min-h-[12px] min-w-[12px] text-rose-600 shrink-0" />
-        )}
-        {map.id === KMIT_MAP_ID && tile.flags?.includes('kmit_space:surprise_internal') && (
-          <AlertTriangle className="relative z-10 h-[1.7cqw] w-[1.7cqw] min-h-[12px] min-w-[12px] text-rose-600 shrink-0" />
-        )}
-        {map.id === KMIT_MAP_ID && tile.flags?.includes('kmit_space:lucky_escape') && (
-          <ShieldCheck className="relative z-10 h-[1.7cqw] w-[1.7cqw] min-h-[12px] min-w-[12px] text-emerald-600 shrink-0" />
-        )}
-        {map.id === KMIT_MAP_ID && tile.flags?.includes('kmit_space:lab_trouble') && (
-          <Cpu className="relative z-10 h-[1.7cqw] w-[1.7cqw] min-h-[12px] min-w-[12px] text-amber-600 shrink-0" />
-        )}
-        {map.id === KMIT_MAP_ID &&
-          (tile.flags?.includes('kmit_space:attendance_shortage') ||
-            tile.flags?.includes('kmit_space:admin_office') ||
-            tile.flags?.includes('kmit_space:assignment_deadline')) && (
-            <Sparkles className="relative z-10 h-[1.7cqw] w-[1.7cqw] min-h-[12px] min-w-[12px] text-violet-600 shrink-0" />
-          )}
-        {map.id === KMIT_MAP_ID && tile.flags?.includes('kmit_canteen') && (
-          <Coffee className="relative z-10 h-[1.45cqw] w-[1.45cqw] min-h-[10px] min-w-[10px] text-amber-700 shrink-0" />
-        )}
-        {map.id !== KMIT_MAP_ID && tile.kind === 'card' && tile.deck === 'chance' && (
-          <HelpCircle className="relative z-10 h-[1.7cqw] w-[1.7cqw] min-h-[12px] min-w-[12px] text-amber-600 shrink-0" />
-        )}
-        {map.id !== KMIT_MAP_ID && tile.kind === 'card' && tile.deck === 'chest' && (
-          <Gift className="relative z-10 h-[1.7cqw] w-[1.7cqw] min-h-[12px] min-w-[12px] text-sky-600 shrink-0" />
-        )}
-        {map.id !== KMIT_MAP_ID && tile.kind === 'tax' && (
-          <Receipt className="relative z-10 h-[1.6cqw] w-[1.6cqw] min-h-[11px] min-w-[11px] text-rose-600 shrink-0" />
-        )}
-        {map.id !== KMIT_MAP_ID && tile.kind === 'hack' && (
-          <Cpu className="relative z-10 h-[1.6cqw] w-[1.6cqw] min-h-[11px] min-w-[11px] text-fuchsia-600 shrink-0" />
-        )}
+      </div>
 
-        {/* Outer Edge Price / Tax / Owner Row */}
+      {/* 4. Dedicated Outer-Edge Price / Tax Strip — cleanly separated below image */}
+      {(tile.price !== undefined || tile.amount !== undefined || isMortgaged || owner) && (
         <div
-          className={`relative z-10 flex w-full items-center justify-center gap-1 rounded-[3px] px-0.5 leading-none ${
-            visual && !isMortgaged ? 'bg-white/94 py-[1.5px] shadow-[0_1px_2px_rgba(0,0,0,0.06)]' : ''
-          }`}
+          style={{
+            backgroundColor: baseBg,
+            borderColor: layoutConfig.boardTheme.borderColor,
+          }}
+          className={`relative z-10 flex w-full shrink-0 items-center justify-center gap-1 px-1 py-[3%] leading-none ${
+            visual ? priceDividerClass : 'pb-[5%]'
+          } ${owner ? (isTopEdge ? 'pt-[4.5%]' : 'pb-[4.5%]') : ''}`}
         >
           {owner && (
             <span
@@ -274,32 +269,38 @@ export function BoardTile2D({
               title={`Owned by ${owner.name}`}
             />
           )}
+          {tile.kind === 'transport' && (
+            <Train className="h-[1.15cqw] w-[1.15cqw] min-h-[8px] min-w-[8px] text-stone-700 shrink-0" />
+          )}
+          {tile.kind === 'utility' && (
+            <Zap className="h-[1.15cqw] w-[1.15cqw] min-h-[8px] min-w-[8px] text-amber-600 shrink-0" />
+          )}
           {isMortgaged ? (
             <span
-              style={{ fontSize: 'calc(var(--tile-font-scale, 1) * 0.92cqw)' }}
+              style={{ fontSize: 'calc(var(--tile-font-scale, 1) * 0.95cqw)' }}
               className="rounded bg-rose-100 px-1 font-extrabold text-rose-700"
             >
               MTG
             </span>
           ) : tile.price !== undefined ? (
             <span
-              style={{ fontSize: 'calc(var(--tile-font-scale, 1) * 1.08cqw)' }}
-              className="font-bold text-stone-800 tabular-nums"
+              style={{ fontSize: 'calc(var(--tile-font-scale, 1) * 1.12cqw)' }}
+              className="font-extrabold text-stone-950 tabular-nums"
             >
               {map.currency}
               {tile.price}
             </span>
           ) : tile.amount !== undefined ? (
             <span
-              style={{ fontSize: 'calc(var(--tile-font-scale, 1) * 1.05cqw)' }}
-              className="font-bold text-rose-700 tabular-nums"
+              style={{ fontSize: 'calc(var(--tile-font-scale, 1) * 1.1cqw)' }}
+              className="font-extrabold text-rose-700 tabular-nums"
             >
               -{map.currency}
               {tile.amount}
             </span>
           ) : null}
         </div>
-      </div>
+      )}
     </div>
   ) : null;
 

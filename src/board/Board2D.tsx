@@ -216,7 +216,7 @@ export function Board2D({ secondsLeft = null }: Board2DProps) {
                 ? 'Match finished'
                 : 'Manage properties or end turn';
 
-  // Isolated per-map CSS custom properties + board theme
+  // Isolated per-map CSS custom properties + strict square locking via Center Stage size container
   const boardCssVars = {
     '--tile-font-scale': String(layoutConfig.tileFontScale),
     '--corner-ratio': String(layoutConfig.cornerRatio),
@@ -224,6 +224,8 @@ export function Board2D({ secondsLeft = null }: Board2DProps) {
     '--board-padding': `${layoutConfig.boardPaddingPx}px`,
     '--tile-band-pct': `${layoutConfig.colorBandPct}%`,
     containerType: 'inline-size',
+    width: 'min(100cqw, 100cqh)',
+    height: 'min(100cqw, 100cqh)',
     backgroundColor: layoutConfig.boardTheme.frameBg,
     borderColor: layoutConfig.boardTheme.borderColor,
     padding: `${layoutConfig.boardPaddingPx}px`,
@@ -233,7 +235,7 @@ export function Board2D({ secondsLeft = null }: Board2DProps) {
     <div
       data-map-id={map.id}
       style={boardCssVars}
-      className="relative aspect-square w-full max-w-[min(96vw,calc(100vh-148px))] lg:w-[min(calc(100vh-22px),100%,calc(55vw-16px))] lg:max-w-[980px] select-none rounded-2xl border shadow-[0_14px_44px_rgba(24,24,27,0.09)]"
+      className="relative aspect-square shrink-0 max-h-full max-w-full overflow-hidden select-none rounded-2xl border shadow-[0_14px_44px_rgba(24,24,27,0.09)]"
     >
       {/* 2D Square CSS Grid driven by this map's layoutConfig */}
       <div
@@ -272,15 +274,16 @@ export function Board2D({ secondsLeft = null }: Board2DProps) {
           );
         })}
 
-        {/* Center Board Surface with atmospheric map landmark backdrop */}
+        {/* Center Board Surface: absolutely locked inside grid span so inner events/logs NEVER stretch board */}
         <div
           style={{
             gridRow: `2 / span ${n}`,
             gridColumn: `2 / span ${n}`,
             background: layoutConfig.boardTheme.centerBg,
           }}
-          className="relative flex flex-col items-center justify-between gap-1.5 overflow-hidden p-[3.2%] text-center"
+          className="relative min-h-0 min-w-0 overflow-hidden"
         >
+          <div className="absolute inset-0 flex min-h-0 min-w-0 flex-col items-center justify-between gap-1.5 overflow-hidden p-[3%] text-center">
           {mapTheme && (
             <>
               <img
@@ -593,11 +596,11 @@ export function Board2D({ secondsLeft = null }: Board2DProps) {
           {/* Lower-Center: Compact Centered Auto-Scrolling Game Log */}
           <div
             data-testid="activity-log-panel"
-            className="relative z-10 flex w-full max-w-[92%] min-h-[64px] max-h-[30%] flex-1 flex-col overflow-hidden rounded-xl border border-stone-200/80 bg-white/88 shadow-2xs backdrop-blur-2xs"
+            className="relative z-10 flex w-full max-w-[92%] min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-stone-200/80 bg-white/88 shadow-2xs backdrop-blur-2xs"
           >
             <div
               ref={centerLogRef}
-              className="flex-1 space-y-1 overflow-y-auto px-3 py-2 text-left text-[11px] kmit-scroll"
+              className="min-h-0 flex-1 space-y-1 overflow-y-auto px-3 py-2 text-left text-[11px] kmit-scroll"
             >
               {(() => {
                 const visibleLog = gameState.log.slice(-30);
@@ -639,6 +642,7 @@ export function Board2D({ secondsLeft = null }: Board2DProps) {
                 });
               })()}
             </div>
+          </div>
           </div>
         </div>
       </div>

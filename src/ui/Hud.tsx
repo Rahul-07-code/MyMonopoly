@@ -553,8 +553,13 @@ export function Hud({ secondsLeft, totalSeconds, debugMode }: HudProps) {
 
           {/* Center Stage (~56%): Square Game Board Always 100% Visible Without Clipping */}
           <div className="relative flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 lg:h-full">
-            <Board2D secondsLeft={secondsLeft} />
-            <div className="w-full lg:hidden">
+            <div
+              className="relative flex w-full items-center justify-center min-h-0 min-w-0 h-[min(95vw,calc(100vh-165px))] lg:h-full lg:flex-1"
+              style={{ containerType: 'size' }}
+            >
+              <Board2D secondsLeft={secondsLeft} />
+            </div>
+            <div className="w-full lg:hidden shrink-0">
               <ActionBar secondsLeft={secondsLeft} totalSeconds={totalSeconds} />
             </div>
           </div>
