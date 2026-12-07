@@ -45,7 +45,7 @@ import { ModalShell } from './ModalShell';
 
 export function PropertyModal() {
   const gameState = useGameStore((s) => s.gameState);
-  const animating = useGameStore((s) => useGameStore.getState().animating);
+  const animating = useGameStore((s) => s.animating);
   const dispatch = useGameStore((s) => s.dispatch);
   const room = useRoomStore((s) => s.room);
   const slotId = useRoomStore((s) => s.slotId);

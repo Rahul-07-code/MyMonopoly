@@ -51,10 +51,20 @@ export function Leaderboard({ compact = false }: { compact?: boolean }) {
   const reducedMotion = useUiStore((s) => s.settings.reducedMotion);
 
   const prevWorthRef = useRef<Record<string, number>>({});
+  const matchSignatureRef = useRef<string>('');
   const [deltas, setDeltas] = useState<Record<string, number>>({});
 
   useEffect(() => {
     if (!gameState) return;
+    const sig = `${gameState.map}:${gameState.config.seed}:${gameState.players.length}`;
+    if (
+      matchSignatureRef.current !== sig ||
+      (gameState.turn.round === 1 && gameState.turn.turnNumber <= 1 && gameState.log.length <= 1)
+    ) {
+      matchSignatureRef.current = sig;
+      prevWorthRef.current = {};
+      setDeltas({});
+    }
     const nextDeltas: Record<string, number> = {};
     let changed = false;
     for (const p of gameState.players) {

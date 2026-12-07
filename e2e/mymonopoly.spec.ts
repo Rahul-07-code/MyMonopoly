@@ -420,10 +420,15 @@ test('L: Desktop 3-column layout renders 100vh without clipping, keeps chat & pr
             nameRect.left >= imgRect.right - 1
           )
       );
-      return { cornerClipped, imgOpacity, nameWeight, overlaps };
+      const jailTile = document.querySelector('[data-testid="board-tile-10"]');
+      const jailSvg = jailTile?.querySelector('[role="img"] svg') ?? null;
+      const jailHasJailWord = /\bJail\b/i.test(jailTile?.textContent ?? '');
+      return { cornerClipped, imgOpacity, nameWeight, overlaps, hasJailSvg: Boolean(jailSvg), jailHasJailWord };
     });
 
     expect(geometryCheck.cornerClipped).toBe(false);
+    expect(geometryCheck.hasJailSvg).toBe(true);
+    expect(geometryCheck.jailHasJailWord).toBe(false);
     expect(Number(geometryCheck.imgOpacity)).toBeGreaterThanOrEqual(0.95);
     expect(geometryCheck.nameWeight).toBeGreaterThanOrEqual(800);
     expect(geometryCheck.overlaps).toBe(false);

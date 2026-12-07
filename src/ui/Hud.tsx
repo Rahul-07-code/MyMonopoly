@@ -324,7 +324,7 @@ export function Hud({ secondsLeft, totalSeconds, debugMode }: HudProps) {
             className="flex lg:hidden items-center gap-1 rounded-xl border border-stone-200 bg-white px-2.5 py-1 text-xs font-semibold text-stone-700 hover:bg-stone-50"
           >
             <PanelRightOpen className="h-3.5 w-3.5" />
-            <span>Activity</span>
+            <span>Properties</span>
           </button>
 
           {canTradeAnytime && (

@@ -8,7 +8,6 @@ import {
   Flame,
   Gift,
   HelpCircle,
-  Lock,
   Receipt,
   ShieldAlert,
   ShieldCheck,
@@ -337,43 +336,72 @@ export function BoardTile2D({
       {isCorner ? (
         <div className="relative flex h-full w-full flex-col items-center justify-center p-[6%]">
           {tile.kind === 'start' && (
-            <>
-              <span
-                style={{ fontSize: 'calc(var(--tile-font-scale, 1) * 1.9cqw)' }}
-                className="font-black uppercase tracking-tight text-emerald-700 leading-none"
-              >
-                GO
-              </span>
-              <span
-                style={{ fontSize: 'calc(var(--tile-font-scale, 1) * 1.05cqw)' }}
-                className="mt-0.5 font-semibold text-stone-700 leading-tight line-clamp-1"
-              >
-                {tile.name}
-              </span>
+            <div className="flex h-full w-full flex-col items-center justify-between py-[4%]">
+              <div className="flex flex-col items-center">
+                <span
+                  style={{ fontSize: 'calc(var(--tile-font-scale, 1) * 1.85cqw)' }}
+                  className="font-black uppercase tracking-tight text-emerald-700 leading-none"
+                >
+                  GO
+                </span>
+                <span
+                  style={{ fontSize: 'calc(var(--tile-font-scale, 1) * 0.95cqw)' }}
+                  className="mt-0.5 font-bold text-stone-700 leading-tight line-clamp-1"
+                >
+                  {tile.name}
+                </span>
+              </div>
               <div
-                style={{ fontSize: 'calc(var(--tile-font-scale, 1) * 1.0cqw)' }}
-                className="mt-1 flex items-center gap-0.5 rounded-full bg-emerald-100 px-1.5 py-0.5 font-bold text-emerald-800"
+                style={{ fontSize: 'calc(var(--tile-font-scale, 1) * 0.98cqw)' }}
+                className="flex items-center gap-0.5 rounded-full bg-emerald-100 px-1.5 py-0.5 font-extrabold text-emerald-800 shadow-2xs"
               >
-                <ArrowLeft className="h-[1.2cqw] w-[1.2cqw] min-h-[9px] min-w-[9px]" />
+                <ArrowLeft className="h-[1.15cqw] w-[1.15cqw] min-h-[9px] min-w-[9px]" />
                 <span>+{map.currency}{salary}</span>
               </div>
-            </>
+            </div>
           )}
 
           {tile.kind === 'jail' && (
-            <div className="relative flex h-full w-full flex-col items-start justify-end p-[4%]">
-              <div className="absolute top-0 right-0 flex h-[64%] w-[64%] flex-col items-center justify-center rounded-bl-md border-b border-l border-amber-400/80 bg-amber-100/95 p-0.5">
-                <Lock className="h-[1.8cqw] w-[1.8cqw] min-h-[11px] min-w-[11px] text-amber-800" />
-                <span
-                  style={{ fontSize: 'calc(var(--tile-font-scale, 1) * 1.05cqw)' }}
-                  className="mt-0.5 font-extrabold uppercase text-amber-950 leading-none"
+            <div
+              className="relative flex h-full w-full flex-col items-start justify-end p-[4%]"
+              title={`${map.jailName} / Just Visiting`}
+            >
+              {/* Crisp Jail Cell Illustration (iron prison bars + cell lock) instead of text label */}
+              <div
+                aria-label={map.jailName}
+                role="img"
+                className="absolute top-0 right-0 flex h-[64%] w-[64%] items-center justify-center overflow-hidden rounded-bl-md border-b border-l border-amber-500/80 bg-gradient-to-b from-amber-100 via-amber-50 to-orange-100 shadow-inner"
+              >
+                <svg
+                  viewBox="0 0 64 64"
+                  className="h-full w-full"
+                  aria-hidden="true"
                 >
-                  Jail
-                </span>
+                  {/* Subtle cell back wall */}
+                  <rect x="0" y="0" width="64" height="64" fill="#FEF3C7" />
+                  <rect x="8" y="8" width="48" height="48" rx="4" fill="#FDE68A" opacity="0.65" />
+                  {/* Horizontal welded crossbars */}
+                  <rect x="4" y="13" width="56" height="4" rx="1.5" fill="#78350F" />
+                  <rect x="4" y="47" width="56" height="4" rx="1.5" fill="#78350F" />
+                  {/* Vertical iron prison bars */}
+                  <rect x="12" y="4" width="5" height="56" rx="2" fill="#451A03" />
+                  <rect x="24" y="4" width="5" height="56" rx="2" fill="#451A03" />
+                  <rect x="36" y="4" width="5" height="56" rx="2" fill="#451A03" />
+                  <rect x="48" y="4" width="5" height="56" rx="2" fill="#451A03" />
+                  {/* Bar metallic sheen */}
+                  <rect x="13.5" y="6" width="1.2" height="52" fill="#B45309" opacity="0.65" />
+                  <rect x="25.5" y="6" width="1.2" height="52" fill="#B45309" opacity="0.65" />
+                  <rect x="37.5" y="6" width="1.2" height="52" fill="#B45309" opacity="0.65" />
+                  <rect x="49.5" y="6" width="1.2" height="52" fill="#B45309" opacity="0.65" />
+                  {/* Central gate lock plate */}
+                  <rect x="22" y="25" width="20" height="15" rx="3" fill="#B45309" stroke="#451A03" strokeWidth="2" />
+                  <circle cx="32" cy="31" r="2.2" fill="#FEF3C7" />
+                  <path d="M31 32 L33 32 L33.6 36.5 L30.4 36.5 Z" fill="#FEF3C7" />
+                </svg>
               </div>
               <span
-                style={{ fontSize: 'calc(var(--tile-font-scale, 1) * 0.9cqw)' }}
-                className="font-bold uppercase tracking-tight text-stone-700 leading-none"
+                style={{ fontSize: 'calc(var(--tile-font-scale, 1) * 0.88cqw)' }}
+                className="font-extrabold uppercase tracking-tight text-stone-700 leading-none"
               >
                 Just Visiting
               </span>

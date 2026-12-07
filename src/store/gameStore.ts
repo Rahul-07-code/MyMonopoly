@@ -516,7 +516,11 @@ export const useGameStore = create<GameStore>((set, get) => {
         moveAnim: null,
         activeCard: null,
         activeChaos: null,
+        activeIplEvent: null,
         coinBursts: [],
+        recentRolls: {},
+        confettiBurstId: 0,
+        pendingRollTurn: null,
         lastError: null,
         engineCrashed: false,
         hasSavedMatch: true,
@@ -544,7 +548,11 @@ export const useGameStore = create<GameStore>((set, get) => {
         moveAnim: null,
         activeCard: null,
         activeChaos: null,
+        activeIplEvent: null,
         coinBursts: [],
+        recentRolls: {},
+        confettiBurstId: 0,
+        pendingRollTurn: null,
         lastError: null,
         engineCrashed: false,
         hasSavedMatch: true,
@@ -566,6 +574,9 @@ export const useGameStore = create<GameStore>((set, get) => {
       }
       document.body.dataset.state = nextState.turn.phase === 'GAME_OVER' ? 'gameover' : 'playing';
 
+      const isFreshOnlineMatch =
+        events.length === 0 && nextState.turn.round === 1 && nextState.turn.turnNumber === 1 && nextState.log.length <= 1;
+
       set((s) => ({
         screen: 'playing',
         gameState: nextState,
@@ -573,6 +584,11 @@ export const useGameStore = create<GameStore>((set, get) => {
         animating: events.length === 0 ? false : s.animating,
         diceAnim: events.length === 0 ? null : s.diceAnim,
         moveAnim: events.length === 0 ? null : s.moveAnim,
+        activeCard: isFreshOnlineMatch ? null : s.activeCard,
+        activeChaos: isFreshOnlineMatch ? null : s.activeChaos,
+        activeIplEvent: isFreshOnlineMatch ? null : s.activeIplEvent,
+        recentRolls: isFreshOnlineMatch ? {} : s.recentRolls,
+        confettiBurstId: isFreshOnlineMatch ? 0 : s.confettiBurstId,
         pendingRollTurn: null,
         lastError: null,
         engineCrashed: false,
@@ -594,6 +610,11 @@ export const useGameStore = create<GameStore>((set, get) => {
         diceAnim: null,
         moveAnim: null,
         activeCard: null,
+        activeChaos: null,
+        activeIplEvent: null,
+        coinBursts: [],
+        recentRolls: {},
+        confettiBurstId: 0,
         pendingRollTurn: null,
         engineCrashed: false,
       });
