@@ -109,7 +109,7 @@ export function BoardTile2D({
   const dividerClass = isTopEdge ? 'border-t' : 'border-b';
   const priceDividerClass = isTopEdge ? 'border-b' : 'border-t';
 
-  // Compute safe non-breaking word scaling for long single-word city names (e.g. Visakhapatnam, Bhubaneswar)
+  // Compute safe scaling for both long single words and long multi-word names so names stay bold without clipping
   const words = tile.name.split(/\s+/);
   const maxWordLen = Math.max(...words.map((w) => w.length));
   const longWordFactor =
@@ -120,6 +120,13 @@ export function BoardTile2D({
         : !isCorner && maxWordLen >= 8
           ? 0.88
           : 1;
+  const totalLenFactor =
+    !isCorner && tile.name.length >= 24
+      ? 0.78
+      : !isCorner && tile.name.length >= 18
+        ? 0.86
+        : 1;
+  const fontFactor = Math.min(longWordFactor, totalLenFactor);
 
   const interiorCard = !isCorner ? (
     <div
@@ -154,7 +161,7 @@ export function BoardTile2D({
         <div
           className={`relative z-10 flex shrink-0 items-center justify-center ${bandBorderClass}`}
           style={{
-            height: `${Math.min(18, bandPct)}%`,
+            height: `${Math.min(15, bandPct)}%`,
             width: '100%',
             backgroundColor: group.color,
             borderColor: layoutConfig.boardTheme.borderColor,
@@ -170,13 +177,13 @@ export function BoardTile2D({
           backgroundColor: baseBg,
           borderColor: layoutConfig.boardTheme.borderColor,
         }}
-        className={`relative z-10 flex shrink-0 items-center justify-center px-[4%] py-[3.5%] ${
-          visual ? dividerClass : 'pt-[6%]'
+        className={`relative z-10 flex shrink-0 items-center justify-center px-[3.5%] py-[2.2%] ${
+          visual ? dividerClass : 'pt-[5%]'
         }`}
       >
         <span
           style={{
-            fontSize: `calc(var(--tile-font-scale, 1) * ${1.26 * longWordFactor}cqw)`,
+            fontSize: `calc(var(--tile-font-scale, 1) * ${1.22 * fontFactor}cqw)`,
             wordBreak: 'normal',
             overflowWrap: 'normal',
             hyphens: 'none',
@@ -184,7 +191,7 @@ export function BoardTile2D({
             display: '-webkit-box',
             WebkitBoxOrient: 'vertical',
           }}
-          className="w-full overflow-hidden text-center font-black tracking-tight text-black leading-[1.06]"
+          className="w-full overflow-hidden text-center font-black tracking-tight text-black leading-[1.04]"
           title={tile.name}
         >
           {tile.name}
@@ -197,7 +204,7 @@ export function BoardTile2D({
           <img
             src={visual.imagePath}
             alt={tile.name}
-            loading="lazy"
+            loading="eager"
             decoding="async"
             onError={(e) => {
               if (e.currentTarget.src !== visual.fallbackPath) {
@@ -258,9 +265,9 @@ export function BoardTile2D({
             backgroundColor: baseBg,
             borderColor: layoutConfig.boardTheme.borderColor,
           }}
-          className={`relative z-10 flex w-full shrink-0 items-center justify-center gap-1 px-1 py-[3%] leading-none ${
-            visual ? priceDividerClass : 'pb-[5%]'
-          } ${owner ? (isTopEdge ? 'pt-[4.5%]' : 'pb-[4.5%]') : ''}`}
+          className={`relative z-10 flex w-full shrink-0 items-center justify-center gap-1 px-1 py-[2.2%] leading-none ${
+            visual ? priceDividerClass : 'pb-[4%]'
+          } ${owner ? (isTopEdge ? 'pt-[4%]' : 'pb-[4%]') : ''}`}
         >
           {owner && (
             <span

@@ -604,10 +604,10 @@ export function Hud({ secondsLeft, totalSeconds, debugMode }: HudProps) {
         )}
       </main>
 
-      {/* Non-Blocking Floating Notifications (Bot Thinking + Toasts) */}
-      <div className="pointer-events-none fixed top-16 left-1/2 z-30 flex -translate-x-1/2 flex-col items-center gap-1.5">
+      {/* Non-Blocking Floating Notifications (Bot Thinking + Toasts) positioned outside board perimeter */}
+      <div className="pointer-events-none fixed bottom-3 left-1/2 z-30 flex -translate-x-1/2 flex-col items-center gap-1.5 lg:bottom-4 lg:left-auto lg:right-4 lg:translate-x-0 lg:items-end">
         {botThinkingText && (
-          <div className="rounded-full border border-stone-200 bg-white/95 px-4 py-1.5 text-xs font-semibold text-stone-700 shadow-md">
+          <div className="rounded-full border border-stone-200 bg-white/95 px-3.5 py-1.5 text-xs font-semibold text-stone-700 shadow-md">
             {botThinkingText}
           </div>
         )}
