@@ -601,8 +601,12 @@ test('CHAT-01: Room chat isolates rooms, delivers history on join/reconnect, rat
     assert.ok(bChat[0].payload.ts > 1000);
   }
 
-  // Room 2 (Carol) must NEVER receive Room 1's chat
+  // Room 2 (Carol) must NEVER receive Room 1's chat, and NO automated system messages leak into chat
   assert.equal(cMsgs.filter((m) => m.type === 'chat:message').length, 0);
+  assert.equal(
+    bMsgs.filter((m) => m.type === 'chat:message' && m.payload.kind === 'system').length,
+    0
+  );
 
   // Empty & >200 char validation
   rm.handleMessage('a', { type: 'chat:send', payload: { text: '   \n\t  ' } });

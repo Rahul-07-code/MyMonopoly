@@ -48,7 +48,7 @@ export function GameChat({
   const typingTimerRef = useRef<number | null>(null);
 
   const isOnline = Boolean(room);
-  const messages = isOnline ? remoteMessages : localMessages;
+  const messages = (isOnline ? remoteMessages : localMessages).filter((m) => m.kind === 'user');
 
   const scrollToBottom = () => {
     if (!listRef.current) return;
@@ -235,17 +235,6 @@ export function GameChat({
               </p>
             ) : (
               messages.map((msg) => {
-                if (msg.kind === 'system') {
-                  return (
-                    <div
-                      key={msg.id}
-                      title={new Date(msg.ts).toLocaleTimeString()}
-                      className="py-0.5 text-center text-[10px] italic text-stone-500"
-                    >
-                      {msg.text}
-                    </div>
-                  );
-                }
                 const isMine = msg.playerId === mySlotId;
                 const pColor =
                   msg.color ??

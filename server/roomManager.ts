@@ -516,7 +516,6 @@ export class RoomManager {
       payload: { messages: room.chatHistory },
     });
     this.broadcastRoomState(room);
-    this.pushSystemChat(room, `${uniqueName} joined the room.`);
   }
 
   private leaveRoom(sinkId: string): void {
@@ -557,7 +556,6 @@ export class RoomManager {
       this.syncMetrics();
       if (this.rooms.has(room.code)) {
         this.broadcastRoomState(room);
-        this.pushSystemChat(room, `${member.name} left the room.`);
       }
       return;
     }
@@ -982,7 +980,6 @@ export class RoomManager {
 
     this.syncMetrics();
     this.broadcastGameState(room, events);
-    this.pushSystemChat(room, `${member.name} left the game.`);
   }
 
   private applyAndBroadcast(room: InternalRoom, action: Action, sourceSinkId?: string): void {
@@ -1252,18 +1249,6 @@ export class RoomManager {
     for (const m of room.members) {
       if (m.sinkId) this.sendToSink(m.sinkId, msg);
     }
-    for (const ev of events) {
-      if (ev.type === 'PlayerBankrupt') {
-        const p = getPlayer(room.gameState, ev.playerId);
-        if (p) this.pushSystemChat(room, `${p.name} went bankrupt!`);
-      } else if (ev.type === 'TradeCompleted') {
-        const pFrom = getPlayer(room.gameState, ev.from);
-        const pTo = getPlayer(room.gameState, ev.to);
-        if (pFrom && pTo) {
-          this.pushSystemChat(room, `${pFrom.name} & ${pTo.name} completed a trade.`);
-        }
-      }
-    }
   }
 
   // ── Room Chat & Reactions ───────────────────────────────────────────────────
@@ -1278,25 +1263,6 @@ export class RoomManager {
     recent.push(now);
     room.chatTimestamps.set(memberId, recent);
     return false;
-  }
-
-  private pushSystemChat(room: InternalRoom, text: string): void {
-    const msg: ChatMessagePayload = {
-      id: `chat_${this.seq++}`,
-      playerId: 'SYSTEM',
-      name: 'System',
-      text: text.slice(0, CHAT_MAX_LEN),
-      ts: Date.now(),
-      kind: 'system',
-    };
-    room.chatHistory.push(msg);
-    if (room.chatHistory.length > MAX_CHAT_HISTORY) {
-      room.chatHistory.splice(0, room.chatHistory.length - MAX_CHAT_HISTORY);
-    }
-    const out: ServerMessage = { type: 'chat:message', payload: msg };
-    for (const m of room.members) {
-      if (m.sinkId) this.sendToSink(m.sinkId, out);
-    }
   }
 
   private handleChatSend(sinkId: string, rawText: unknown): void {

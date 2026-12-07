@@ -215,12 +215,15 @@ export const useRoomStore = create<RoomStore>((set, get) => {
       }
 
       case 'chat:history': {
-        set({ chatMessages: msg.payload.messages.slice(-100) });
+        set({
+          chatMessages: msg.payload.messages.filter((m) => m.kind === 'user').slice(-100),
+        });
         return;
       }
 
       case 'chat:message': {
         const incoming = msg.payload;
+        if (incoming.kind !== 'user') return;
         set((s) => {
           if (s.chatMessages.some((m) => m.id === incoming.id)) return s;
           return { chatMessages: [...s.chatMessages, incoming].slice(-100) };

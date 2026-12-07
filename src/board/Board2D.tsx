@@ -4,6 +4,7 @@ import {
   Clock,
   Dices,
   FastForward,
+  Flame,
   Gift,
   HelpCircle,
   KeyRound,
@@ -16,6 +17,8 @@ import {
 import { JAIL_FINE } from '../data/constants';
 import { getMapById } from '../data/maps';
 import { canFastTravel, canPayJailFine, getGroupById, getPlayer, isTileFrozen } from '../engine/selectors';
+import { KMIT_MAP_ID } from '../kmit/kmitTheme';
+import { IPL_MAP_ID } from '../ipl/iplTheme';
 import { getMapTheme, preloadMapThemeAssets } from '../mapThemes';
 import { audioEngine } from '../services/audio';
 import { t } from '../services/strings';
@@ -340,6 +343,62 @@ export function Board2D({ secondsLeft = null }: Board2DProps) {
                 <span>{map.chestDeckName}</span>
               </div>
             )}
+
+            {/* Active Round Modifiers live inside locked Center Hub so sidebar height never jumps */}
+            {gameState.map === KMIT_MAP_ID && gameState.kmitChaos?.rentMultiplier && (
+              <div className="inline-flex items-center gap-1 rounded-full bg-violet-100/95 px-2 py-0.5 text-[10px] font-bold text-violet-900 shadow-2xs">
+                <Flame className="h-2.5 w-2.5 text-violet-600" />
+                <span>
+                  {gameState.kmitChaos.rentMultiplier.label} ×{gameState.kmitChaos.rentMultiplier.factor} ({gameState.kmitChaos.rentMultiplier.roundsLeft}r)
+                </span>
+              </div>
+            )}
+            {gameState.map === IPL_MAP_ID && gameState.iplState?.matchdayBanner && (
+              <div className="inline-flex items-center gap-1 rounded-full bg-amber-100/95 px-2 py-0.5 text-[10px] font-bold text-amber-900 shadow-2xs">
+                <Sparkles className="h-2.5 w-2.5 text-amber-600" />
+                <span>
+                  {gameState.iplState.matchdayBanner.label} ×{gameState.iplState.matchdayBanner.multiplier} ({gameState.iplState.matchdayBanner.roundsLeft}r)
+                </span>
+              </div>
+            )}
+            {gameState.modifiers.slice(0, 2).map((mod) => {
+              if (mod.kind === 'startup_boom') {
+                const g = getGroupById(map, mod.groupId);
+                return (
+                  <div
+                    key={mod.id}
+                    className="inline-flex items-center gap-1 rounded-full bg-emerald-100/95 px-2 py-0.5 text-[10px] font-bold text-emerald-900 shadow-2xs"
+                  >
+                    <Sparkles className="h-2.5 w-2.5" />
+                    <span>Boom: {g?.name ?? mod.groupId} ({mod.roundsLeft}r)</span>
+                  </div>
+                );
+              }
+              if (mod.kind === 'monsoon_tax') {
+                return (
+                  <div
+                    key={mod.id}
+                    className="inline-flex items-center gap-1 rounded-full bg-sky-100/95 px-2 py-0.5 text-[10px] font-bold text-sky-900 shadow-2xs"
+                  >
+                    <Flame className="h-2.5 w-2.5" />
+                    <span>Monsoon Tax ({mod.roundsLeft}r)</span>
+                  </div>
+                );
+              }
+              if (mod.kind === 'peak_season') {
+                const g = getGroupById(map, mod.groupId);
+                return (
+                  <div
+                    key={mod.id}
+                    className="inline-flex items-center gap-1 rounded-full bg-amber-100/95 px-2 py-0.5 text-[10px] font-bold text-amber-900 shadow-2xs"
+                  >
+                    <Sparkles className="h-2.5 w-2.5" />
+                    <span>Peak: {g?.name ?? mod.groupId} ({mod.roundsLeft}r)</span>
+                  </div>
+                );
+              }
+              return null;
+            })}
           </div>
 
           {/* Upper-Center: Prominent 2D/3D Dice + Turn Status + Contextual Main Action */}

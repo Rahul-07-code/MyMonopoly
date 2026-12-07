@@ -162,14 +162,16 @@ test('G: Real multiplayer room create/join, accidental reload reconnect, Rejoin 
     await guestPage.getByTestId('chat-toggle-btn').click();
   }
   await expect(guestPage.getByTestId('chat-message-list')).toContainText('Hello Virat from IPL table!');
-  // Disconnect & Reconnect events logged
+  // Disconnect & Reconnect events logged in center log, NOT duplicated in Table Chat
   await expect(hostPage.getByTestId('activity-log-panel')).toContainText(/reconnected/i);
+  await expect(hostPage.getByTestId('chat-message-list')).not.toContainText(/joined the room|left the game|reconnected/i);
 
   // Simulate voluntary Leave Game by Guest -> session cleared, no Rejoin Previous Game banner
   await guestPage.getByRole('button', { name: /Leave Game/i }).click();
   await guestPage.getByRole('button', { name: /Confirm Leave|Leave Match/i }).click();
   await expect(guestPage.getByRole('button', { name: /Create Room/i })).toBeVisible();
   await expect(guestPage.getByTestId('rejoin-previous-game')).toHaveCount(0);
+  await expect(hostPage.getByTestId('chat-message-list')).not.toContainText(/left the game/i);
 
   expect(hq.consoleErrors).toEqual([]);
   expect(hq.pageErrors).toEqual([]);
@@ -432,6 +434,15 @@ test('L: Desktop 3-column layout renders 100vh without clipping, keeps chat & pr
     expect(Number(geometryCheck.imgOpacity)).toBeGreaterThanOrEqual(0.95);
     expect(geometryCheck.nameWeight).toBeGreaterThanOrEqual(800);
     expect(geometryCheck.overlaps).toBe(false);
+
+    // Confirm top-left sidebar room card height never jumps or flickers when hovering across tiles
+    const cardBeforeHover = await page.getByTestId('left-room-card').boundingBox();
+    expect(cardBeforeHover).not.toBeNull();
+    await page.getByTestId('board-tile-1').hover();
+    await page.getByTestId('board-tile-24').hover();
+    const cardAfterHover = await page.getByTestId('left-room-card').boundingBox();
+    expect(cardAfterHover).not.toBeNull();
+    expect(Math.abs(cardAfterHover!.height - cardBeforeHover!.height)).toBeLessThanOrEqual(0.5);
 
     // Trigger dice roll and confirm board height stays strictly locked (no elongation/shift)
     await page.getByTestId('center-roll-btn').click();
